@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<navigation xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/nav_graph"
+    app:startDestination="@id/authFragment">
+
+    <!-- Авторизация -->
+    <fragment
+        android:id="@+id/authFragment"
+        android:name="com.example.fitnessapp.ui.AuthFragment"
+        android:label="Авторизация">
+        <action
+            android:id="@+id/action_auth_to_plans"
+            app:destination="@id/plansFragment"
+            app:popUpTo="@id/authFragment"
+            app:popUpToInclusive="true" />
+    </fragment>
+
+    <!-- Планы (стартовый экран) -->
+    <fragment
+        android:id="@+id/plansFragment"
+        android:name="com.example.fitnessapp.ui.PlansFragment"
+        android:label="Планы"
+        tools:layout="@layout/fragment_plans">
+        <action
+            android:id="@+id/action_plansFragment_to_createPlanFragment"
+            app:destination="@id/createPlanFragment" />
+    </fragment>
+
+    <!-- Дневник -->
+    <fragment
+        android:id="@+id/diaryFragment"
+        android:name="com.example.fitnessapp.ui.DiaryFragment"
+        android:label="Дневник"
+        tools:layout="@layout/fragment_diary" />
+
+    <!-- История -->
+    <fragment
+        android:id="@+id/historyFragment"
+        android:name="com.example.fitnessapp.ui.HistoryFragment"
+        android:label="История"
+        tools:layout="@layout/fragment_history" />
+
+    <!-- Профиль пользователя -->
+    <fragment
+        android:id="@+id/profileFragment"
+        android:name="com.example.fitnessapp.ui.ProfileFragment"
+        android:label="Профиль"
+        tools:layout="@layout/fragment_profile">
+        <action
+            android:id="@+id/action_profile_to_auth"
+            app:destination="@id/authFragment"
+            app:popUpTo="@id/profileFragment"
+            app:popUpToInclusive="true" />
+    </fragment>
+
+    <!-- Создание плана -->
+    <fragment
+        android:id="@+id/createPlanFragment"
+        android:name="com.example.fitnessapp.ui.CreatePlanFragment"
+        android:label="Создать план"
+        tools:layout="@layout/fragment_create_plan" />
+
+</navigation>

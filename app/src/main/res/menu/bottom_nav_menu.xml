@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item
+        android:id="@+id/plansFragment"
+        android:icon="@android:drawable/ic_menu_agenda"
+        android:title="Планы" />
+
+    <item
+        android:id="@+id/diaryFragment"
+        android:icon="@android:drawable/ic_menu_day"
+        android:title="Дневник" />
+
+    <item
+        android:id="@+id/historyFragment"
+        android:icon="@android:drawable/ic_menu_recent_history"
+        android:title="История" />
+
+    <item
+        android:id="@+id/profileFragment"
+        android:icon="@android:drawable/ic_menu_manage"
+        android:title="Профиль" />
+
+</menu>

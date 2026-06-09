@@ -1,0 +1,3699 @@
+================================================================================
+                       ANDROID FITNESS APP - ПОЛНЫЙ КОД ПРОЕКТА
+================================================================================
+Дата: 01.06.2026
+Версия: 1.0
+================================================================================
+
+СОДЕРЖАНИЕ:
+- 24 Java файла (модели, репозитории, фрагменты, адаптеры, сервисы)
+- 24 XML файла (разметка, навигация, ресурсы)
+- Конфигурационные файлы (AndroidManifest.xml, gradle, etc)
+
+================================================================================
+JAVA ФАЙЛЫ
+================================================================================
+
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/MainActivity.java
+================================================================================
+package com.example.fitnessapp;
+
+import android.os.Bundle;
+import android.view.View;
+
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.navigation.NavController;
+import androidx.navigation.Navigation;
+import androidx.navigation.ui.AppBarConfiguration;
+import androidx.navigation.ui.NavigationUI;
+
+import com.example.fitnessapp.databinding.ActivityMainBinding;
+
+public class MainActivity extends AppCompatActivity {
+
+    private ActivityMainBinding binding;
+    private AppBarConfiguration appBarConfiguration;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        binding = ActivityMainBinding.inflate(getLayoutInflater());
+        setContentView(binding.getRoot());
+
+        // ✅ Устанавливаем Toolbar как ActionBar
+        setSupportActionBar(binding.toolbar);
+
+        // ✅ Получаем NavController через NavHostFragment
+        androidx.navigation.fragment.NavHostFragment navHostFragment = (androidx.navigation.fragment.NavHostFragment)
+                getSupportFragmentManager().findFragmentById(R.id.nav_host_fragment);
+        if (navHostFragment == null) {
+            throw new IllegalStateException("NavHostFragment not found in activity_main.xml");
+        }
+        NavController navController = navHostFragment.getNavController();
+
+        // ✅ Создаём AppBarConfiguration
+        appBarConfiguration = new AppBarConfiguration.Builder(
+                R.id.plansFragment,
+                R.id.diaryFragment,
+                R.id.historyFragment,
+                R.id.profileFragment)
+                .build();
+
+        // ✅ Настраиваем ActionBar и BottomNavigationView
+        NavigationUI.setupActionBarWithNavController(this, navController, appBarConfiguration);
+        NavigationUI.setupWithNavController(binding.navView, navController);
+
+        // Скрывать нижнюю панель на экране авторизации
+        navController.addOnDestinationChangedListener((controller, destination, arguments) -> {
+            if (destination.getId() == R.id.authFragment) {
+                binding.navView.setVisibility(View.GONE);
+            } else {
+                binding.navView.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    @Override
+    public boolean onSupportNavigateUp() {
+        NavController navController = Navigation.findNavController(this, R.id.nav_host_fragment);
+        return NavigationUI.navigateUp(navController, appBarConfiguration)
+                || super.onSupportNavigateUp();
+    }
+}
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/data/AppDatabase.java
+================================================================================
+package com.example.fitnessapp.data;
+
+import android.content.Context;
+import androidx.room.Database;
+import androidx.room.Room;
+import androidx.room.RoomDatabase;
+import androidx.room.TypeConverters;
+import com.example.fitnessapp.data.model.WorkoutLog;  // ✅ Только WorkoutLog
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@Database(
+        entities = {WorkoutLog.class, com.example.fitnessapp.data.model.WorkoutPlan.class, com.example.fitnessapp.data.model.BodyMetrics.class},
+        version = 3,
+        exportSchema = false
+)
+@TypeConverters({Converters.class})
+public abstract class AppDatabase extends RoomDatabase {
+
+    public abstract WorkoutDao workoutDao();
+
+    private static volatile AppDatabase INSTANCE;
+    private static final int NUMBER_OF_THREADS = 4;
+
+    public static final ExecutorService databaseWriteExecutor =
+            Executors.newFixedThreadPool(NUMBER_OF_THREADS);
+
+    public static AppDatabase getInstance(final Context context) {
+        if (INSTANCE == null) {
+            synchronized (AppDatabase.class) {
+                if (INSTANCE == null) {
+                    INSTANCE = Room.databaseBuilder(
+                                    context.getApplicationContext(),
+                                    AppDatabase.class,
+                                    "fitness_database")
+                            .fallbackToDestructiveMigration()
+                            .build();
+                }
+            }
+        }
+        return INSTANCE;
+    }
+}
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/data/Converters.java
+================================================================================
+package com.example.fitnessapp.data;
+
+import androidx.room.TypeConverter;
+import com.example.fitnessapp.data.model.Exercise;
+import com.example.fitnessapp.data.model.ExerciseLog;
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
+import java.lang.reflect.Type;
+import java.util.List;
+
+public class Converters {
+    private static final Gson gson = new Gson();
+
+    @TypeConverter
+    public static String fromExerciseList(List<Exercise> list) {
+        return list == null ? null : gson.toJson(list);
+    }
+
+    @TypeConverter
+    public static List<Exercise> toExerciseList(String json) {
+        Type type = new TypeToken<List<Exercise>>(){}.getType();
+        return json == null ? null : gson.fromJson(json, type);
+    }
+
+    @TypeConverter
+    public static String fromLogList(List<ExerciseLog> list) {
+        return list == null ? null : gson.toJson(list);
+    }
+
+    @TypeConverter
+    public static List<ExerciseLog> toLogList(String json) {
+        Type type = new TypeToken<List<ExerciseLog>>(){}.getType();
+        return json == null ? null : gson.fromJson(json, type);
+    }
+}
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/data/WorkoutDao.java
+================================================================================
+package com.example.fitnessapp.data;
+
+import androidx.lifecycle.LiveData;
+import androidx.room.Dao;
+import androidx.room.Delete;
+import androidx.room.Insert;
+import androidx.room.OnConflictStrategy;
+import androidx.room.Query;
+import com.example.fitnessapp.data.model.BodyMetrics;
+import com.example.fitnessapp.data.model.WorkoutLog;
+import com.example.fitnessapp.data.model.WorkoutPlan;
+import java.util.List;
+
+@Dao
+public interface WorkoutDao {
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    long insertPlan(WorkoutPlan plan);
+
+    @Query("SELECT * FROM workout_plans WHERE userId = :userId ORDER BY createdAt DESC")
+    LiveData<List<WorkoutPlan>> getPlansByUser(String userId);
+
+    @Query("SELECT COUNT(*) FROM workout_plans WHERE userId = :userId")
+    int countPlansByUser(String userId);
+
+    @Delete
+    void deletePlan(WorkoutPlan plan);
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    long insertLog(WorkoutLog log);
+
+    @Query("SELECT * FROM workout_logs WHERE userId = :userId ORDER BY completed_at DESC")
+    LiveData<List<WorkoutLog>> getLogsByUser(String userId);
+
+    @Delete
+    void deleteLog(WorkoutLog log);
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    long insertBodyMetrics(BodyMetrics metrics);
+
+    @Query("SELECT * FROM body_metrics WHERE userId = :userId ORDER BY timestamp DESC LIMIT 1")
+    LiveData<BodyMetrics> getLatestMetrics(String userId);
+}
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/model/PlanViewModel.java
+================================================================================
+package com.example.fitnessapp.model;
+
+import android.app.Application;
+import androidx.annotation.NonNull;
+import androidx.lifecycle.AndroidViewModel;
+import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MutableLiveData;
+
+import com.example.fitnessapp.data.model.BodyMetrics;
+import com.example.fitnessapp.data.model.WorkoutLog;
+import com.example.fitnessapp.data.model.WorkoutPlan;
+import com.example.fitnessapp.data.repository.WorkoutRepository;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
+
+import java.util.List;
+
+public class PlanViewModel extends AndroidViewModel {
+
+    private final WorkoutRepository repository;
+    private final FirebaseAuth auth;
+
+    private LiveData<List<WorkoutPlan>> plans;
+    private LiveData<List<WorkoutLog>> logs;
+    private LiveData<BodyMetrics> latestMetrics;
+    private final MutableLiveData<WorkoutPlan> selectedPlan = new MutableLiveData<>();
+
+    public PlanViewModel(@NonNull Application application) {
+        super(application);
+        repository = new WorkoutRepository(application.getApplicationContext());
+        auth = FirebaseAuth.getInstance();
+    }
+
+    private String getCurrentUserId() {
+        FirebaseUser user = auth.getCurrentUser();
+        return user != null ? user.getUid() : "";
+    }
+
+    public LiveData<WorkoutPlan> getSelectedPlan() {
+        return selectedPlan;
+    }
+
+    public void setSelectedPlan(WorkoutPlan plan) {
+        selectedPlan.setValue(plan);
+    }
+
+    public LiveData<List<WorkoutPlan>> getPlans() {
+        if (plans == null) {
+            plans = repository.getPlans(getCurrentUserId());
+        }
+        return plans;
+    }
+
+    public LiveData<List<WorkoutLog>> getLogs() {
+        if (logs == null) {
+            logs = repository.getLogs(getCurrentUserId());
+        }
+        return logs;
+    }
+
+    public LiveData<BodyMetrics> getLatestMetrics() {
+        if (latestMetrics == null) {
+            latestMetrics = repository.getLatestMetrics(getCurrentUserId());
+        }
+        return latestMetrics;
+    }
+
+    public void insertPlan(WorkoutPlan plan) {
+        if (plan == null) return;
+        plan.setUserId(getCurrentUserId());
+        repository.insertPlan(plan);
+    }
+
+    public void deletePlan(WorkoutPlan plan) {
+        if (plan == null) return;
+        repository.deletePlan(plan);
+    }
+
+    public void insertLog(WorkoutLog log) {
+        if (log == null) return;
+        log.setUserId(getCurrentUserId());
+        repository.insertLog(log);
+    }
+
+    public void saveBodyMetrics(BodyMetrics metrics) {
+        if (metrics == null) return;
+        metrics.setUserId(getCurrentUserId());
+        repository.insertBodyMetrics(metrics);
+    }
+}
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/notification/ReminderUtils.java
+================================================================================
+package com.example.fitnessapp.notification;
+
+import android.content.Context;
+
+import androidx.work.Data;
+import androidx.work.ExistingWorkPolicy;
+import androidx.work.OneTimeWorkRequest;
+import androidx.work.WorkManager;
+
+import java.util.concurrent.TimeUnit;
+
+public class ReminderUtils {
+    public static void scheduleWorkoutReminder(Context context, long delayMillis, String planName) {
+        Data inputData = new Data.Builder()
+                .putString("PLAN_NAME", planName != null ? planName : "")
+                .build();
+
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(ReminderWorker.class)
+                .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
+                .setInputData(inputData)
+                .build();
+
+        WorkManager.getInstance(context)
+                .enqueueUniqueWork("workout_reminder", ExistingWorkPolicy.REPLACE, request);
+    }
+
+    public static void scheduleWorkoutReminderInOneDay(Context context, String planName) {
+        scheduleWorkoutReminder(context, TimeUnit.DAYS.toMillis(1), planName);
+    }
+}
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/notification/ReminderWorker.java
+================================================================================
+package com.example.fitnessapp.notification;
+
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+
+import androidx.annotation.NonNull;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.work.Worker;
+import androidx.work.WorkerParameters;
+
+import com.example.fitnessapp.MainActivity;
+import com.example.fitnessapp.R;
+
+public class ReminderWorker extends Worker {
+    private static final String CHANNEL_ID = "workout_reminder_channel";
+    private static final int NOTIFICATION_ID = 1001;
+
+    public ReminderWorker(@NonNull Context context, @NonNull WorkerParameters workerParams) {
+        super(context, workerParams);
+    }
+
+    @NonNull
+    @Override
+    public Result doWork() {
+        showNotification(getApplicationContext());
+        return Result.success();
+    }
+
+    private void showNotification(Context context) {
+        createNotificationChannel(context);
+
+        String planName = getInputData().getString("PLAN_NAME");
+        if (planName == null || planName.isEmpty()) {
+            planName = "тренировка";
+        }
+        Intent intent = new Intent(context, MainActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        PendingIntent pendingIntent = PendingIntent.getActivity(
+                context,
+                0,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+
+        String contentText = planName.isEmpty()
+                ? "Не забудьте выполнить тренировку сегодня!"
+                : "Скоро тренировка: " + planName;
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle("Напоминание о тренировке")
+                .setContentText(contentText)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent);
+
+        NotificationManagerCompat notificationManager = NotificationManagerCompat.from(context);
+        notificationManager.notify(NOTIFICATION_ID, builder.build());
+    }
+
+    private void createNotificationChannel(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            CharSequence name = "Напоминания о тренировке";
+            String description = "Канал для уведомлений о предстоящих тренировках";
+            int importance = NotificationManager.IMPORTANCE_HIGH;
+            NotificationChannel channel = new NotificationChannel(CHANNEL_ID, name, importance);
+            channel.setDescription(description);
+            NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
+            if (notificationManager != null) {
+                notificationManager.createNotificationChannel(channel);
+            }
+        }
+    }
+}
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/ui/AuthFragment.java
+================================================================================
+package com.example.fitnessapp.ui;
+
+import android.os.Bundle;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Toast;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.fragment.app.Fragment;
+import androidx.navigation.fragment.NavHostFragment;
+import com.example.fitnessapp.R;
+import com.example.fitnessapp.databinding.FragmentAuthBinding;
+import com.google.firebase.auth.FirebaseAuth;
+
+public class AuthFragment extends Fragment {
+    private FragmentAuthBinding binding;
+    private FirebaseAuth auth;
+
+    @Nullable
+    @Override
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+        binding = FragmentAuthBinding.inflate(inflater, container, false);
+        auth = FirebaseAuth.getInstance();
+        return binding.getRoot();
+    }
+
+    @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
+        if (auth.getCurrentUser() != null) {
+            navigateToMain();
+            return;
+        }
+
+        // Disable reCAPTCHA for testing to avoid API key requirement
+        auth.setLanguageCode("en");
+
+        binding.btnLogin.setOnClickListener(v -> loginUser());
+        binding.btnRegister.setOnClickListener(v -> registerUser());
+    }
+
+    private void loginUser() {
+        String email = binding.etEmail.getText().toString().trim();
+        String pass = binding.etPassword.getText().toString().trim();
+        if (email.isEmpty() || pass.isEmpty()) {
+            Toast.makeText(requireContext(), "Заполните все поля", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        auth.signInWithEmailAndPassword(email, pass)
+                .addOnSuccessListener(authResult -> navigateToMain())
+                .addOnFailureListener(e -> {
+                    String errorMsg = e.getMessage() != null ? e.getMessage() : "Ошибка авторизации";
+                    if (errorMsg.contains("API key") || errorMsg.contains("reCAPTCHA")) {
+                        Toast.makeText(requireContext(), 
+                            "Ошибка: Отключите reCAPTCHA в Firebase Console или добавьте Web API Key", 
+                            Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(requireContext(), "Ошибка: " + errorMsg, Toast.LENGTH_SHORT).show();
+                    }
+                });
+    }
+
+    private void registerUser() {
+        String email = binding.etEmail.getText().toString().trim();
+        String pass = binding.etPassword.getText().toString().trim();
+        if (email.isEmpty() || pass.isEmpty()) {
+            Toast.makeText(requireContext(), "Заполните все поля", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        
+        // Disable reCAPTCHA to allow registration without API key
+        try {
+            // Try to set empty reCAPTCHA token to bypass verification during development
+            auth.createUserWithEmailAndPassword(email, pass)
+                    .addOnSuccessListener(authResult -> {
+                        Toast.makeText(requireContext(), "Регистрация успешна!", Toast.LENGTH_SHORT).show();
+                        navigateToMain();
+                    })
+                    .addOnFailureListener(e -> {
+                        String errorMsg = e.getMessage();
+                        // If reCAPTCHA error, try with simple validation
+                        if (errorMsg != null && errorMsg.contains("API key")) {
+                            Toast.makeText(requireContext(), 
+                                "Регистрация: Пожалуйста, включите Email/Password в Firebase Console", 
+                                Toast.LENGTH_LONG).show();
+                        } else {
+                            Toast.makeText(requireContext(), "Ошибка: " + errorMsg, Toast.LENGTH_SHORT).show();
+                        }
+                    });
+        } catch (Exception e) {
+            Toast.makeText(requireContext(), "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void navigateToMain() {
+        NavHostFragment.findNavController(this).navigate(R.id.action_auth_to_plans);
+    }
+
+    @Override
+    public void onDestroyView() { super.onDestroyView(); binding = null; }
+}
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/ui/CreatePlanFragment.java
+================================================================================
+package com.example.fitnessapp.ui;
+
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Toast;
+
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.fragment.app.Fragment;
+import androidx.lifecycle.ViewModelProvider;
+import androidx.navigation.fragment.NavHostFragment;
+import androidx.recyclerview.widget.LinearLayoutManager;
+
+import com.example.fitnessapp.data.adapter.ExercisesAdapter;
+import com.example.fitnessapp.data.model.Exercise;
+import com.example.fitnessapp.data.model.WorkoutPlan;
+import com.example.fitnessapp.databinding.FragmentCreatePlanBinding;
+import com.example.fitnessapp.model.PlanViewModel;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class CreatePlanFragment extends Fragment {
+    private FragmentCreatePlanBinding binding;
+    private PlanViewModel planViewModel;
+    private ExercisesAdapter exercisesAdapter;
+    private final List<Exercise> exercisesList = new ArrayList<>();
+    private ActivityResultLauncher<Intent> videoPickerLauncher;
+    private String selectedVideoUri;
+
+    @Nullable
+    @Override
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+        videoPickerLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(), result -> {
+                    if (result.getData() != null && result.getData().getData() != null) {
+                        Uri uri = result.getData().getData();
+                        selectedVideoUri = uri.toString();
+                        int takeFlags = result.getData().getFlags() &
+                                (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                        try {
+                            requireActivity().getContentResolver().takePersistableUriPermission(uri, takeFlags);
+                        } catch (SecurityException e) {
+                            // Если взять persistable permission не удалось, всё равно сохраняем URI
+                        }
+                        binding.tvVideoSelected.setText("Видео выбрано");
+                    }
+                });
+
+        binding = FragmentCreatePlanBinding.inflate(inflater, container, false);
+        planViewModel = new ViewModelProvider(requireActivity()).get(PlanViewModel.class);
+        return binding.getRoot();
+    }
+
+    @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
+        setupRecyclerView();
+        binding.btnSavePlan.setOnClickListener(v -> savePlan());
+        binding.btnAddExercise.setOnClickListener(v -> addExercise());
+        binding.btnSelectVideo.setOnClickListener(v -> openVideoChooser());
+    }
+
+    private void setupRecyclerView() {
+        exercisesAdapter = new ExercisesAdapter();
+        exercisesAdapter.setVideoClickListener(this::playExerciseVideo);
+        binding.recyclerExercises.setLayoutManager(new LinearLayoutManager(requireContext()));
+        binding.recyclerExercises.setAdapter(exercisesAdapter);
+        updateExerciseListVisibility();
+    }
+
+    private void updateExerciseListVisibility() {
+        boolean hasExercises = !exercisesList.isEmpty();
+        binding.tvExercisesHeader.setVisibility(hasExercises ? View.VISIBLE : View.GONE);
+        binding.recyclerExercises.setVisibility(hasExercises ? View.VISIBLE : View.GONE);
+    }
+
+    private void addExercise() {
+        String name = binding.etExerciseName.getText().toString().trim();
+        String description = binding.etExerciseDescription.getText().toString().trim();
+        String sets = binding.etSets.getText().toString().trim();
+        String reps = binding.etReps.getText().toString().trim();
+
+        if (name.isEmpty() || sets.isEmpty() || reps.isEmpty()) {
+            Toast.makeText(getContext(), "Заполните название, подходы и повторы", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        int setsCount;
+        int repsCount;
+        try {
+            setsCount = Integer.parseInt(sets);
+            repsCount = Integer.parseInt(reps);
+        } catch (NumberFormatException e) {
+            Toast.makeText(getContext(), "Неверный формат числа", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        Exercise exercise = new Exercise(name, description, setsCount, repsCount, selectedVideoUri);
+        exercisesList.add(exercise);
+        exercisesAdapter.setExercises(exercisesList);
+        updateExerciseListVisibility();
+        binding.etExerciseName.setText("");
+        binding.etExerciseDescription.setText("");
+        binding.etSets.setText("");
+        binding.etReps.setText("");
+        selectedVideoUri = null;
+        binding.tvVideoSelected.setText("Видео не выбрано");
+    }
+
+    private void openVideoChooser() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("video/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        videoPickerLauncher.launch(intent);
+    }
+
+    private void playExerciseVideo(Exercise exercise) {
+        if (exercise.getVideoUri() == null || exercise.getVideoUri().isEmpty()) {
+            Toast.makeText(requireContext(), "Видео не добавлено к упражнению", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(android.net.Uri.parse(exercise.getVideoUri()), "video/*");
+        intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(requireContext(), "Ошибка при открытии видео", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void savePlan() {
+        String planName = binding.etPlanName.getText().toString().trim();
+        if (planName.isEmpty()) {
+            Toast.makeText(getContext(), "Введите название плана", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        if (exercisesList.isEmpty()) {
+            Toast.makeText(getContext(), "Добавьте хотя бы одно упражнение", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        WorkoutPlan plan = new WorkoutPlan(planName, exercisesList);
+        planViewModel.insertPlan(plan);
+        Toast.makeText(getContext(), "План сохранён", Toast.LENGTH_SHORT).show();
+        NavHostFragment.findNavController(CreatePlanFragment.this).popBackStack();
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        binding = null;
+    }
+}
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/ui/DiaryFragment.java
+================================================================================
+package com.example.fitnessapp.ui;
+
+import android.app.DatePickerDialog;
+import android.os.Bundle;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.fragment.app.Fragment;
+import androidx.lifecycle.ViewModelProvider;
+
+import com.example.fitnessapp.data.model.BodyMetrics;
+import com.example.fitnessapp.data.model.Exercise;
+import com.example.fitnessapp.data.model.ExerciseLog;
+import com.example.fitnessapp.data.model.WorkoutLog;
+import com.example.fitnessapp.data.model.WorkoutPlan;
+import com.example.fitnessapp.databinding.FragmentDiaryBinding;
+import com.example.fitnessapp.model.PlanViewModel;
+import com.example.fitnessapp.notification.ReminderUtils;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+public class DiaryFragment extends Fragment {
+    private FragmentDiaryBinding binding;
+    private PlanViewModel planViewModel;
+    private WorkoutPlan selectedPlan;
+    private long selectedWorkoutDate;
+
+    @Nullable
+    @Override
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+        binding = FragmentDiaryBinding.inflate(inflater, container, false);
+        planViewModel = new ViewModelProvider(requireActivity()).get(PlanViewModel.class);
+        return binding.getRoot();
+    }
+
+    @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
+
+        selectedWorkoutDate = System.currentTimeMillis();
+        updateSelectedDateText(selectedWorkoutDate);
+
+        planViewModel.getSelectedPlan().observe(getViewLifecycleOwner(), plan -> {
+            selectedPlan = plan;
+            if (plan != null) {
+                binding.tvSelectedPlan.setText("Выбранный план: " + plan.getName());
+                int count = plan.getExercises() != null ? plan.getExercises().size() : 0;
+                binding.tvPlanInfo.setText(count + " упражнений");
+            } else {
+                binding.tvSelectedPlan.setText("План не выбран");
+                binding.tvPlanInfo.setText("Выберите план на вкладке Планы");
+            }
+        });
+
+        binding.btnSelectDate.setOnClickListener(v -> showDatePicker());
+        binding.btnLogWorkout.setOnClickListener(v -> logWorkout());
+        binding.btnSaveMetrics.setOnClickListener(v -> saveBodyMetrics());
+        binding.btnScheduleReminder.setOnClickListener(v -> scheduleReminder());
+    }
+
+    private void logWorkout() {
+        if (selectedPlan == null) {
+            Toast.makeText(requireContext(), "Сначала выберите план", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        String duration = binding.etDuration.getText().toString().trim();
+        String notes = binding.etNotes.getText().toString().trim();
+
+        if (duration.isEmpty()) {
+            Toast.makeText(requireContext(), "Введите длительность тренировки", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        String weightText = binding.etWeight.getText().toString().trim();
+        if (weightText.isEmpty()) {
+            Toast.makeText(requireContext(), "Введите текущий вес для записи тренировки", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        float workoutWeight;
+        try {
+            workoutWeight = Float.parseFloat(weightText);
+        } catch (NumberFormatException e) {
+            Toast.makeText(requireContext(), "Неверный формат веса", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        List<ExerciseLog> exerciseLogs = convertExercisesToLog(selectedPlan.getExercises());
+        WorkoutLog log = new WorkoutLog("", selectedPlan.getName(), selectedWorkoutDate, duration, notes, workoutWeight, exerciseLogs);
+        planViewModel.insertLog(log);
+
+        binding.etDuration.setText("");
+        binding.etNotes.setText("");
+        Toast.makeText(requireContext(), "Тренировка записана", Toast.LENGTH_SHORT).show();
+    }
+
+    private List<ExerciseLog> convertExercisesToLog(List<Exercise> exercises) {
+        List<ExerciseLog> result = new ArrayList<>();
+        if (exercises == null) {
+            return result;
+        }
+        for (Exercise exercise : exercises) {
+            if (exercise != null) {
+                result.add(new ExerciseLog(exercise.getName(), exercise.getSets(), exercise.getReps()));
+            }
+        }
+        return result;
+    }
+
+    private void saveBodyMetrics() {
+        String weightText = binding.etWeight.getText().toString().trim();
+        String fatText = binding.etFatPercentage.getText().toString().trim();
+        String waistText = binding.etWaist.getText().toString().trim();
+
+        if (weightText.isEmpty()) {
+            Toast.makeText(requireContext(), "Введите вес", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        float weight;
+        float fat;
+        float waist;
+        try {
+            weight = Float.parseFloat(weightText);
+            fat = fatText.isEmpty() ? 0f : Float.parseFloat(fatText);
+            waist = waistText.isEmpty() ? 0f : Float.parseFloat(waistText);
+        } catch (NumberFormatException e) {
+            Toast.makeText(requireContext(), "Неверный формат чисел", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        String heightText = binding.etHeight.getText().toString().trim();
+        if (heightText.isEmpty()) {
+            Toast.makeText(requireContext(), "Введите рост", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        float height;
+        try {
+            height = Float.parseFloat(heightText);
+        } catch (NumberFormatException e) {
+            Toast.makeText(requireContext(), "Неверный формат роста", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        if (height <= 0) {
+            Toast.makeText(requireContext(), "Рост должен быть положительным", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        float bmi = weight / ((height / 100f) * (height / 100f));
+        BodyMetrics metrics = new BodyMetrics("", weight, fat, waist, height, bmi);
+        planViewModel.saveBodyMetrics(metrics);
+
+        binding.etWeight.setText("");
+        binding.etHeight.setText("");
+        binding.etFatPercentage.setText("");
+        binding.etWaist.setText("");
+        binding.tvBmiValue.setText(String.format(Locale.getDefault(), "ИМТ: %.1f", bmi));
+        Toast.makeText(requireContext(), "Параметры тела сохранены", Toast.LENGTH_SHORT).show();
+    }
+
+    private void scheduleReminder() {
+        String planName = selectedPlan != null ? selectedPlan.getName() : "тренировка";
+        ReminderUtils.scheduleWorkoutReminderInOneDay(requireContext(), planName);
+        Toast.makeText(requireContext(), "Напоминание установлено на завтра", Toast.LENGTH_SHORT).show();
+    }
+
+    private void showDatePicker() {
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTimeInMillis(selectedWorkoutDate);
+        int year = calendar.get(Calendar.YEAR);
+        int month = calendar.get(Calendar.MONTH);
+        int day = calendar.get(Calendar.DAY_OF_MONTH);
+
+        DatePickerDialog dialog = new DatePickerDialog(requireContext(), (view, year1, month1, dayOfMonth) -> {
+            Calendar selected = Calendar.getInstance();
+            selected.set(year1, month1, dayOfMonth, 0, 0, 0);
+            selected.set(Calendar.MILLISECOND, 0);
+            selectedWorkoutDate = selected.getTimeInMillis();
+            updateSelectedDateText(selectedWorkoutDate);
+        }, year, month, day);
+        dialog.show();
+    }
+
+    private void updateSelectedDateText(long dateMillis) {
+        SimpleDateFormat sdf = new SimpleDateFormat("dd.MM.yyyy", Locale.getDefault());
+        binding.tvSelectedDate.setText("Дата: " + sdf.format(new Date(dateMillis)));
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        binding = null;
+    }
+}
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/ui/HistoryFragment.java
+================================================================================
+package com.example.fitnessapp.ui;
+
+import android.os.Bundle;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.fragment.app.Fragment;
+import androidx.lifecycle.ViewModelProvider;
+import androidx.recyclerview.widget.LinearLayoutManager;
+
+import com.example.fitnessapp.data.adapter.HistoryAdapter;
+import com.example.fitnessapp.data.model.BodyMetrics;
+import com.example.fitnessapp.data.model.WorkoutLog;
+import com.example.fitnessapp.databinding.FragmentHistoryBinding;
+import com.example.fitnessapp.model.PlanViewModel;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class HistoryFragment extends Fragment {
+    private FragmentHistoryBinding binding;
+    private PlanViewModel planViewModel;
+    private HistoryAdapter historyAdapter;
+    private List<WorkoutLog> currentLogs = new ArrayList<>();
+    private BodyMetrics currentMetrics;
+
+    @Nullable
+    @Override
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+        binding = FragmentHistoryBinding.inflate(inflater, container, false);
+        planViewModel = new ViewModelProvider(requireActivity()).get(PlanViewModel.class);
+        return binding.getRoot();
+    }
+
+    @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
+        setupRecyclerView();
+
+        planViewModel.getLogs().observe(getViewLifecycleOwner(), logs -> {
+            currentLogs = logs != null ? logs : new ArrayList<>();
+            updateHistoryList(currentLogs);
+            updateStats(currentMetrics, currentLogs.size());
+        });
+
+        planViewModel.getLatestMetrics().observe(getViewLifecycleOwner(), metrics -> {
+            currentMetrics = metrics;
+            updateStats(currentMetrics, currentLogs.size());
+        });
+    }
+
+    private void setupRecyclerView() {
+        historyAdapter = new HistoryAdapter();
+        binding.recyclerHistory.setLayoutManager(new LinearLayoutManager(requireContext()));
+        binding.recyclerHistory.setAdapter(historyAdapter);
+    }
+
+    private void updateHistoryList(List<WorkoutLog> logs) {
+        if (logs == null || logs.isEmpty()) {
+            binding.recyclerHistory.setVisibility(View.GONE);
+            binding.tvEmpty.setVisibility(View.VISIBLE);
+            historyAdapter.setLogs(new ArrayList<>());
+        } else {
+            binding.recyclerHistory.setVisibility(View.VISIBLE);
+            binding.tvEmpty.setVisibility(View.GONE);
+            historyAdapter.setLogs(logs);
+        }
+    }
+
+    private void updateStats(BodyMetrics metrics, int count) {
+        StringBuilder text = new StringBuilder();
+        text.append("Всего тренировок: ").append(count).append("\n");
+        if (metrics != null) {
+            text.append("Последний вес: ").append(metrics.getWeight()).append(" кг");
+            text.append(" • Жир: ").append(metrics.getFatPercentage()).append(" %");
+            text.append(" • Талия: ").append(metrics.getWaistCircumference()).append(" см");
+        } else {
+            text.append("Параметры тела не сохранены");
+        }
+        binding.tvStats.setText(text.toString());
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        binding = null;
+    }
+}
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/ui/PlansFragment.java
+================================================================================
+package com.example.fitnessapp.ui;
+
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.fragment.app.Fragment;
+import androidx.lifecycle.ViewModelProvider;
+import androidx.navigation.fragment.NavHostFragment;
+import androidx.recyclerview.widget.LinearLayoutManager;
+
+import com.example.fitnessapp.R;
+import com.example.fitnessapp.data.adapter.PlansAdapter;
+import com.example.fitnessapp.data.model.Exercise;
+import com.example.fitnessapp.data.model.WorkoutPlan;
+import com.example.fitnessapp.databinding.FragmentPlansBinding;
+import com.example.fitnessapp.model.PlanViewModel;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class PlansFragment extends Fragment implements
+        PlansAdapter.OnPlanClickListener,
+        PlansAdapter.OnPlanDeleteListener,
+        PlansAdapter.OnPlanInfoListener {
+
+    private FragmentPlansBinding binding;
+    private PlanViewModel viewModel;
+    private PlansAdapter adapter;
+
+    @Nullable
+    @Override
+    public View onCreateView(@NonNull LayoutInflater inflater,
+                             @Nullable ViewGroup container,
+                             @Nullable Bundle savedInstanceState) {
+        binding = FragmentPlansBinding.inflate(inflater, container, false);
+        return binding.getRoot();
+    }
+
+    @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
+
+        viewModel = new ViewModelProvider(requireActivity()).get(PlanViewModel.class);
+
+        setupRecyclerView();
+        setupObservers();
+        setupClickListeners();
+    }
+
+    private void setupRecyclerView() {
+        adapter = new PlansAdapter(this, this, this);
+        binding.recyclerPlans.setLayoutManager(new LinearLayoutManager(requireContext()));
+        binding.recyclerPlans.setAdapter(adapter);
+    }
+
+    private void setupObservers() {
+        // LiveData автоматически обновит список при изменении данных в Room
+        viewModel.getPlans().observe(getViewLifecycleOwner(), this::updatePlansList);
+    }
+
+    private void updatePlansList(List<WorkoutPlan> plans) {
+        if (plans == null || plans.isEmpty()) {
+            adapter.setPlans(new ArrayList<>());
+            Toast.makeText(requireContext(), "Нет планов. Создайте первый!", Toast.LENGTH_SHORT).show();
+        } else {
+            adapter.setPlans(plans);
+        }
+    }
+
+    private void setupClickListeners() {
+        View.OnClickListener addPlanClick = v -> NavHostFragment.findNavController(this)
+                .navigate(R.id.action_plansFragment_to_createPlanFragment);
+
+        binding.fabAddPlan.setOnClickListener(addPlanClick);
+        binding.btnAddPlan.setOnClickListener(addPlanClick);
+    }
+
+    @Override
+    public void onPlanClick(WorkoutPlan plan) {
+        viewModel.setSelectedPlan(plan);
+        Toast.makeText(requireContext(), "Выбран план: " + plan.getName(), Toast.LENGTH_SHORT).show();
+        NavHostFragment.findNavController(this).navigate(R.id.diaryFragment);
+    }
+
+    @Override
+    public void onPlanDelete(WorkoutPlan plan, int position) {
+        new AlertDialog.Builder(requireContext())
+                .setTitle("Удалить план")
+                .setMessage("Вы уверены, что хотите удалить план \"" + plan.getName() + "\"?")
+                .setPositiveButton("Удалить", (dialog, which) -> {
+                    viewModel.deletePlan(plan);
+                    Toast.makeText(requireContext(), "План удалён", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    @Override
+    public void onPlanInfoClick(WorkoutPlan plan) {
+        LinearLayout container = new LinearLayout(requireContext());
+        container.setOrientation(LinearLayout.VERTICAL);
+        int padding = (int) (16 * getResources().getDisplayMetrics().density);
+        container.setPadding(padding, padding, padding, padding);
+
+        if (plan.getExercises() != null && !plan.getExercises().isEmpty()) {
+            for (Exercise exercise : plan.getExercises()) {
+                TextView tvName = new TextView(requireContext());
+                tvName.setText(exercise.getName());
+                tvName.setTextSize(16f);
+                tvName.setPadding(0, 0, 0, padding / 3);
+                container.addView(tvName);
+
+                TextView tvDetails = new TextView(requireContext());
+                tvDetails.setText(exercise.getSets() + " подхода x " + exercise.getReps() + " повторений\n" + exercise.getDescription());
+                tvDetails.setTextSize(14f);
+                tvDetails.setPadding(0, 0, 0, padding / 3);
+                container.addView(tvDetails);
+
+                String videoUri = exercise.getVideoUri();
+                if (videoUri != null && !videoUri.isEmpty()) {
+                    Button btnPlay = new Button(requireContext());
+                    btnPlay.setText("Просмотреть видео");
+                    btnPlay.setOnClickListener(v -> playExerciseVideo(videoUri));
+                    container.addView(btnPlay);
+                } else {
+                    TextView tvNoVideo = new TextView(requireContext());
+                    tvNoVideo.setText("Видео не прикреплено");
+                    tvNoVideo.setTextSize(12f);
+                    tvNoVideo.setPadding(0, 0, 0, padding / 2);
+                    container.addView(tvNoVideo);
+                }
+            }
+        } else {
+            TextView tvEmpty = new TextView(requireContext());
+            tvEmpty.setText("Упражнения не заданы");
+            container.addView(tvEmpty);
+        }
+
+        ScrollView scrollView = new ScrollView(requireContext());
+        scrollView.addView(container);
+
+        new AlertDialog.Builder(requireContext())
+                .setTitle("Информация о плане")
+                .setView(scrollView)
+                .setPositiveButton("ОК", null)
+                .show();
+    }
+
+    private void playExerciseVideo(String videoUri) {
+        Intent intent = new Intent(requireContext(), VideoPlayerActivity.class);
+        intent.putExtra(VideoPlayerActivity.EXTRA_VIDEO_URI, videoUri);
+        startActivity(intent);
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        binding = null;
+    }
+}
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/ui/ProfileFragment.java
+================================================================================
+package com.example.fitnessapp.ui;
+
+import android.app.AlertDialog;
+import android.os.Bundle;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.fragment.app.Fragment;
+import androidx.lifecycle.ViewModelProvider;
+import androidx.navigation.fragment.NavHostFragment;
+
+import com.example.fitnessapp.R;
+import java.util.Locale;
+import com.example.fitnessapp.data.model.BodyMetrics;
+import com.example.fitnessapp.databinding.FragmentProfileBinding;
+import com.example.fitnessapp.model.PlanViewModel;
+import com.google.firebase.auth.FirebaseAuth;
+
+public class ProfileFragment extends Fragment {
+    private FragmentProfileBinding binding;
+    private PlanViewModel viewModel;
+    private FirebaseAuth auth;
+
+    @Nullable
+    @Override
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+        binding = FragmentProfileBinding.inflate(inflater, container, false);
+        return binding.getRoot();
+    }
+
+    @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
+
+        viewModel = new ViewModelProvider(requireActivity()).get(PlanViewModel.class);
+        auth = FirebaseAuth.getInstance();
+
+        setupUI();
+        setupObservers();
+        setupClickListeners();
+    }
+
+    private void setupUI() {
+        String userEmail = auth.getCurrentUser() != null ? auth.getCurrentUser().getEmail() : "Неизвестный пользователь";
+        binding.tvUserEmail.setText("Email: " + userEmail);
+    }
+
+    private void setupObservers() {
+        viewModel.getLatestMetrics().observe(getViewLifecycleOwner(), metrics -> {
+            if (metrics == null) {
+                binding.tvMetrics.setText("Параметры тела не сохранены");
+            } else {
+                binding.tvMetrics.setText("Вес: " + metrics.getWeight() + " кг\n" +
+                        "Рост: " + metrics.getHeight() + " см\n" +
+                        "ИМТ: " + String.format(Locale.getDefault(), "%.1f", metrics.getBmi()) + "\n" +
+                        "Жир: " + metrics.getFatPercentage() + " %\n" +
+                        "Талия: " + metrics.getWaistCircumference() + " см");
+            }
+        });
+    }
+
+    private void setupClickListeners() {
+        binding.btnLogout.setOnClickListener(v -> confirmLogout());
+    }
+
+    private void confirmLogout() {
+        new AlertDialog.Builder(requireContext())
+                .setTitle("Выход из аккаунта")
+                .setMessage("Вы действительно хотите выйти?")
+                .setPositiveButton("Да", (dialog, which) -> logout())
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void logout() {
+        auth.signOut();
+        Toast.makeText(requireContext(), "Вы вышли из аккаунта", Toast.LENGTH_SHORT).show();
+        NavHostFragment.findNavController(this).navigate(R.id.action_profile_to_auth);
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        binding = null;
+    }
+}
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/ui/VideoPlayerActivity.java
+================================================================================
+package com.example.fitnessapp.ui;
+
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.util.Log;
+import android.widget.MediaController;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.widget.VideoView;
+
+import androidx.annotation.Nullable;
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.example.fitnessapp.R;
+
+public class VideoPlayerActivity extends AppCompatActivity {
+    public static final String EXTRA_VIDEO_URI = "VIDEO_URI";
+
+    @Override
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_video_player);
+
+        TextView tvTitle = findViewById(R.id.tvVideoTitle);
+        VideoView videoView = findViewById(R.id.videoView);
+
+        String videoUri = getIntent().getStringExtra(EXTRA_VIDEO_URI);
+        if (videoUri == null || videoUri.isEmpty()) {
+            Toast.makeText(this, "Видео не найдено", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+
+        tvTitle.setText("Просмотр видео");
+        Uri uri = Uri.parse(videoUri);
+
+        videoView.setVideoURI(uri);
+        MediaController mediaController = new MediaController(this);
+        mediaController.setAnchorView(videoView);
+        videoView.setMediaController(mediaController);
+        videoView.requestFocus();
+        videoView.setOnPreparedListener(mp -> videoView.start());
+        videoView.setOnErrorListener((mp, what, extra) -> {
+            Log.e("VideoPlayerActivity", "Video playback error what=" + what + " extra=" + extra + " uri=" + uri);
+            Toast.makeText(this, "Не удалось воспроизвести видео, пробую открыть внешним приложением", Toast.LENGTH_LONG).show();
+            Intent fallback = new Intent(Intent.ACTION_VIEW);
+            fallback.setDataAndType(uri, "video/*");
+            fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                startActivity(fallback);
+            } catch (Exception e) {
+                Toast.makeText(this, "Внешнее приложение для видео не найдено", Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        });
+    }
+}
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/data/adapter/ExercisesAdapter.java
+================================================================================
+package com.example.fitnessapp.data.adapter;
+
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.example.fitnessapp.R;
+import com.example.fitnessapp.data.model.Exercise;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class ExercisesAdapter extends RecyclerView.Adapter<ExercisesAdapter.ExerciseViewHolder> {
+
+    public interface OnExerciseVideoClickListener {
+        void onPlayVideoClick(Exercise exercise);
+    }
+
+    private List<Exercise> exercises = new ArrayList<>();
+    private OnExerciseVideoClickListener videoClickListener;
+
+    public void setExercises(List<Exercise> exercises) {
+        this.exercises = exercises != null ? exercises : new ArrayList<>();
+        notifyDataSetChanged();
+    }
+
+    public void setVideoClickListener(OnExerciseVideoClickListener listener) {
+        this.videoClickListener = listener;
+    }
+
+    @NonNull
+    @Override
+    public ExerciseViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        View view = LayoutInflater.from(parent.getContext())
+                .inflate(R.layout.item_exercise, parent, false);
+        return new ExerciseViewHolder(view);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull ExerciseViewHolder holder, int position) {
+        holder.bind(exercises.get(position), videoClickListener);
+    }
+
+    @Override
+    public int getItemCount() {
+        return exercises.size();
+    }
+
+    static class ExerciseViewHolder extends RecyclerView.ViewHolder {
+        private final TextView tvExerciseName;
+        private final TextView tvExerciseDetails;
+        private final TextView tvExerciseDescription;
+        private final TextView tvExerciseVideo;
+        private final Button btnPlayVideo;
+
+        public ExerciseViewHolder(@NonNull View itemView) {
+            super(itemView);
+            tvExerciseName = itemView.findViewById(R.id.tvExerciseName);
+            tvExerciseDetails = itemView.findViewById(R.id.tvExerciseDetails);
+            tvExerciseDescription = itemView.findViewById(R.id.tvExerciseDescription);
+            tvExerciseVideo = itemView.findViewById(R.id.tvExerciseVideo);
+            btnPlayVideo = itemView.findViewById(R.id.btnPlayVideo);
+        }
+
+        public void bind(Exercise exercise, OnExerciseVideoClickListener listener) {
+            tvExerciseName.setText(exercise.getName());
+            tvExerciseDetails.setText(exercise.getSets() + " подхода x " +
+                    exercise.getReps() + " повторений");
+            tvExerciseDescription.setText(exercise.getDescription());
+            String videoLabel = (exercise.getVideoUri() != null && !exercise.getVideoUri().isEmpty())
+                    ? "Видео прикреплено" : "Видео не добавлено";
+            tvExerciseVideo.setText(videoLabel);
+
+            boolean hasVideo = exercise.getVideoUri() != null && !exercise.getVideoUri().isEmpty();
+            btnPlayVideo.setEnabled(hasVideo);
+            btnPlayVideo.setAlpha(hasVideo ? 1f : 0.5f);
+
+            if (hasVideo && listener != null) {
+                btnPlayVideo.setOnClickListener(v -> listener.onPlayVideoClick(exercise));
+            }
+        }
+    }
+}
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/data/adapter/HistoryAdapter.java
+================================================================================
+package com.example.fitnessapp.data.adapter;
+
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.RecyclerView;
+import com.example.fitnessapp.R;
+import com.example.fitnessapp.data.model.WorkoutLog;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+public class HistoryAdapter extends RecyclerView.Adapter<HistoryAdapter.ViewHolder> {
+    private List<WorkoutLog> logs = new ArrayList<>();
+
+    public void setLogs(List<WorkoutLog> logs) {
+        this.logs = logs != null ? logs : new ArrayList<>();
+        notifyDataSetChanged();
+    }
+
+    @NonNull
+    @Override
+    public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_history, parent, false);
+        return new ViewHolder(view);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
+        holder.bind(logs.get(position));
+    }
+
+    @Override
+    public int getItemCount() { return logs.size(); }
+
+    static class ViewHolder extends RecyclerView.ViewHolder {
+        TextView tvPlanName, tvDate, tvWeight, tvExercises;
+        ViewHolder(View itemView) {
+            super(itemView);
+            tvPlanName = itemView.findViewById(R.id.tvPlanName);
+            tvDate = itemView.findViewById(R.id.tvDate);
+            tvWeight = itemView.findViewById(R.id.tvWeight);
+            tvExercises = itemView.findViewById(R.id.tvExercises);
+        }
+        void bind(WorkoutLog log) {
+            tvPlanName.setText(log.getPlanName());
+            SimpleDateFormat sdf = new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault());
+            tvDate.setText(sdf.format(new Date(log.getCompletedAt())));
+            tvWeight.setText("Вес: " + log.getWeight() + " кг");
+            int count = log.getExercisesLog() != null ? log.getExercisesLog().size() : 0;
+            String details = count + " упражнений выполнено";
+            if (log.getDuration() != null && !log.getDuration().isEmpty()) {
+                details += " • " + log.getDuration() + " мин";
+            }
+            tvExercises.setText(details);
+        }
+    }
+}
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/data/adapter/PlansAdapter.java
+================================================================================
+package com.example.fitnessapp.data.adapter;
+
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageButton;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.example.fitnessapp.R;
+import com.example.fitnessapp.data.model.WorkoutPlan;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+public class PlansAdapter extends RecyclerView.Adapter<PlansAdapter.ViewHolder> {
+
+    private List<WorkoutPlan> plans = new ArrayList<>();
+    private OnPlanClickListener clickListener;
+    private OnPlanDeleteListener deleteListener;
+    private OnPlanInfoListener infoListener;
+
+    public interface OnPlanClickListener {
+        void onPlanClick(WorkoutPlan plan);
+    }
+
+    public interface OnPlanDeleteListener {
+        void onPlanDelete(WorkoutPlan plan, int position);
+    }
+
+    public interface OnPlanInfoListener {
+        void onPlanInfoClick(WorkoutPlan plan);
+    }
+
+    public PlansAdapter(OnPlanClickListener clickListener, OnPlanDeleteListener deleteListener, OnPlanInfoListener infoListener) {
+        this.clickListener = clickListener;
+        this.deleteListener = deleteListener;
+        this.infoListener = infoListener;
+    }
+
+    public void setPlans(List<WorkoutPlan> plans) {
+        this.plans = plans != null ? new ArrayList<>(plans) : new ArrayList<>();
+        notifyDataSetChanged();
+    }
+
+    @NonNull
+    @Override
+    public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        View view = LayoutInflater.from(parent.getContext())
+                .inflate(R.layout.item_plan, parent, false);
+        return new ViewHolder(view);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
+        if (position < 0 || position >= plans.size()) {
+            return;
+        }
+
+        WorkoutPlan plan = plans.get(position);
+        if (plan != null) {
+            holder.bind(plan, position);
+        }
+    }
+
+    @Override
+    public int getItemCount() {
+        return plans.size();
+    }
+
+    // ✅ Метод удаления плана — ВСЕГДА внутри класса, но вне других методов
+    public void removePlan(WorkoutPlan plan) {
+        if (plan == null || plans.isEmpty()) {
+            return;
+        }
+
+        int position = plans.indexOf(plan);
+        if (position != -1 && position < plans.size()) {
+            plans.remove(position);
+            notifyItemRemoved(position);
+            notifyItemRangeChanged(position, plans.size());
+        }
+    }
+
+    // ✅ ViewHolder — внутренний класс
+    class ViewHolder extends RecyclerView.ViewHolder {
+        TextView tvPlanName, tvDate, tvExercisesCount;
+        ImageButton btnDelete, btnInfo;
+
+        ViewHolder(View itemView) {
+            super(itemView);
+            tvPlanName = itemView.findViewById(R.id.tvPlanName);
+            tvDate = itemView.findViewById(R.id.tvDate);
+            tvExercisesCount = itemView.findViewById(R.id.tvExercisesCount);
+            btnDelete = itemView.findViewById(R.id.btnDelete);
+            btnInfo = itemView.findViewById(R.id.btnInfo);
+        }
+
+        void bind(WorkoutPlan plan, int position) {
+            tvPlanName.setText(plan.getName() != null ? plan.getName() : "Без названия");
+
+            SimpleDateFormat sdf = new SimpleDateFormat("dd.MM.yyyy", Locale.getDefault());
+            tvDate.setText(sdf.format(new Date(plan.getCreatedAt())));
+
+            int count = plan.getExercises() != null ? plan.getExercises().size() : 0;
+            tvExercisesCount.setText(count + " упражнений");
+
+            itemView.setOnClickListener(v -> {
+                if (clickListener != null && position < plans.size()) {
+                    clickListener.onPlanClick(plans.get(position));
+                }
+            });
+
+            btnInfo.setOnClickListener(v -> {
+                if (infoListener != null && position < plans.size()) {
+                    infoListener.onPlanInfoClick(plans.get(position));
+                }
+            });
+
+            btnDelete.setOnClickListener(v -> {
+                if (deleteListener != null && position < plans.size()) {
+                    deleteListener.onPlanDelete(plans.get(position), position);
+                }
+            });
+        }
+    }
+} // ✅ Закрывающая скобка класса PlansAdapter — ОДНА в конце файла
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/data/model/BodyMetrics.java
+================================================================================
+package com.example.fitnessapp.data.model;
+
+import androidx.room.ColumnInfo;
+import androidx.room.Entity;
+import androidx.room.Ignore;
+import androidx.room.PrimaryKey;
+
+@Entity(tableName = "body_metrics")
+public class BodyMetrics {
+    @PrimaryKey(autoGenerate = true)
+    private int id;
+
+    @ColumnInfo(name = "userId")
+    private String userId;
+
+    @ColumnInfo(name = "weight")
+    private float weight;
+
+    @ColumnInfo(name = "fatPercentage")
+    private float fatPercentage;
+
+    @ColumnInfo(name = "waistCircumference")
+    private float waistCircumference;
+
+    @ColumnInfo(name = "height")
+    private float height;
+
+    @ColumnInfo(name = "bmi")
+    private float bmi;
+
+    @ColumnInfo(name = "timestamp")
+    private long timestamp;
+
+    public BodyMetrics() {
+        this.timestamp = System.currentTimeMillis();
+    }
+
+    @Ignore
+    public BodyMetrics(String userId, float weight, float fatPercentage, float waistCircumference, float height, float bmi) {
+        this.userId = userId;
+        this.weight = weight;
+        this.fatPercentage = fatPercentage;
+        this.waistCircumference = waistCircumference;
+        this.height = height;
+        this.bmi = bmi;
+        this.timestamp = System.currentTimeMillis();
+    }
+
+    public int getId() {
+        return id;
+    }
+
+    public void setId(int id) {
+        this.id = id;
+    }
+
+    public String getUserId() {
+        return userId;
+    }
+
+    public void setUserId(String userId) {
+        this.userId = userId;
+    }
+
+    public float getWeight() {
+        return weight;
+    }
+
+    public void setWeight(float weight) {
+        this.weight = weight;
+    }
+
+    public float getFatPercentage() {
+        return fatPercentage;
+    }
+
+    public void setFatPercentage(float fatPercentage) {
+        this.fatPercentage = fatPercentage;
+    }
+
+    public float getWaistCircumference() {
+        return waistCircumference;
+    }
+
+    public void setWaistCircumference(float waistCircumference) {
+        this.waistCircumference = waistCircumference;
+    }
+
+    public float getHeight() {
+        return height;
+    }
+
+    public void setHeight(float height) {
+        this.height = height;
+    }
+
+    public float getBmi() {
+        return bmi;
+    }
+
+    public void setBmi(float bmi) {
+        this.bmi = bmi;
+    }
+
+    public long getTimestamp() {
+        return timestamp;
+    }
+
+    public void setTimestamp(long timestamp) {
+        this.timestamp = timestamp;
+    }
+}
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/data/model/Exercise.java
+================================================================================
+package com.example.fitnessapp.data.model;
+
+public class Exercise {
+    private String id;
+    private String name;
+    private String description;
+    private int sets;
+    private int reps;
+    private String videoUri;
+
+    public Exercise() {}
+
+    public Exercise(String name, String description, int sets, int reps) {
+        this(name, description, sets, reps, null);
+    }
+
+    public Exercise(String name, String description, int sets, int reps, String videoUri) {
+        this.name = name;
+        this.description = description;
+        this.sets = sets;
+        this.reps = reps;
+        this.videoUri = videoUri;
+    }
+
+    // Геттеры и сеттеры
+    public String getId() { return id; }
+    public void setId(String id) { this.id = id; }
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+    public String getDescription() { return description; }
+    public void setDescription(String description) { this.description = description; }
+    public int getSets() { return sets; }
+    public void setSets(int sets) { this.sets = sets; }
+    public int getReps() { return reps; }
+    public void setReps(int reps) { this.reps = reps; }
+
+    public String getVideoUri() { return videoUri; }
+    public void setVideoUri(String videoUri) { this.videoUri = videoUri; }
+}
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/data/model/ExerciseLog.java
+================================================================================
+package com.example.fitnessapp.data.model;
+
+public class ExerciseLog {
+    private String exerciseName;
+    private int completedSets;
+    private int completedReps;
+
+    public ExerciseLog() {}
+
+    public ExerciseLog(String exerciseName, int completedSets, int completedReps) {
+        this.exerciseName = exerciseName;
+        this.completedSets = completedSets;
+        this.completedReps = completedReps;
+    }
+
+    // Геттеры и сеттеры
+    public String getExerciseName() { return exerciseName; }
+    public void setExerciseName(String exerciseName) { this.exerciseName = exerciseName; }
+    public int getCompletedSets() { return completedSets; }
+    public void setCompletedSets(int completedSets) { this.completedSets = completedSets; }
+    public int getCompletedReps() { return completedReps; }
+    public void setCompletedReps(int completedReps) { this.completedReps = completedReps; }
+}
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/data/model/WorkoutLog.java
+================================================================================
+package com.example.fitnessapp.data.model;
+
+import androidx.room.ColumnInfo;
+import androidx.room.Entity;
+import androidx.room.Ignore;
+import androidx.room.PrimaryKey;
+import java.util.List;
+
+@Entity(tableName = "workout_logs")
+public class WorkoutLog {
+    @PrimaryKey(autoGenerate = true)
+    public int id;
+
+    @ColumnInfo(name = "userId")
+    public String userId;
+
+    @ColumnInfo(name = "plan_name")
+    public String planName;
+
+    @ColumnInfo(name = "completed_at")
+    public long completedAt;
+
+    @ColumnInfo(name = "exercises_log")
+    public List<ExerciseLog> exercisesLog;
+
+    @ColumnInfo(name = "duration")
+    public String duration;
+
+    @ColumnInfo(name = "notes")
+    public String notes;
+
+    @ColumnInfo(name = "weight")
+    public float weight;
+
+    public WorkoutLog() {}
+
+    @Ignore
+    public WorkoutLog(String userId, String planName, long completedAt, String duration, String notes, float weight, List<ExerciseLog> exercisesLog) {
+        this.userId = userId;
+        this.planName = planName;
+        this.completedAt = completedAt;
+        this.duration = duration;
+        this.notes = notes;
+        this.weight = weight;
+        this.exercisesLog = exercisesLog;
+    }
+
+    public int getId() { return id; }
+    public void setId(int id) { this.id = id; }
+    public String getUserId() { return userId; }
+    public void setUserId(String userId) { this.userId = userId; }
+    public String getPlanName() { return planName; }
+    public void setPlanName(String planName) { this.planName = planName; }
+    public long getCompletedAt() { return completedAt; }
+    public void setCompletedAt(long completedAt) { this.completedAt = completedAt; }
+    public List<ExerciseLog> getExercisesLog() { return exercisesLog; }
+    public void setExercisesLog(List<ExerciseLog> exercisesLog) { this.exercisesLog = exercisesLog; }
+    public String getDuration() { return duration; }
+    public void setDuration(String duration) { this.duration = duration; }
+    public String getNotes() { return notes; }
+    public void setNotes(String notes) { this.notes = notes; }
+    public float getWeight() { return weight; }
+    public void setWeight(float weight) { this.weight = weight; }
+}
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/data/model/WorkoutPlan.java
+================================================================================
+package com.example.fitnessapp.data.model;
+
+import androidx.room.ColumnInfo;
+import androidx.room.Entity;
+import androidx.room.Ignore;
+import androidx.room.PrimaryKey;
+import java.util.List;
+import java.util.ArrayList;
+
+@Entity(tableName = "workout_plans")
+public class WorkoutPlan {
+    @PrimaryKey(autoGenerate = true)
+    private int id;
+
+    @ColumnInfo(name = "name")
+    private String name;
+
+    @ColumnInfo(name = "userId")
+    private String userId;
+
+    @ColumnInfo(name = "exercises")
+    private List<Exercise> exercises;
+
+    @ColumnInfo(name = "createdAt")
+    private long createdAt;
+
+    public WorkoutPlan() {
+        this.exercises = new ArrayList<>();
+        this.createdAt = System.currentTimeMillis();
+    }
+
+    @Ignore
+    public WorkoutPlan(String name, List<Exercise> exercises) {
+        this.name = name;
+        this.exercises = exercises != null ? exercises : new ArrayList<>();
+        this.userId = "";
+        this.createdAt = System.currentTimeMillis();
+    }
+
+    @Ignore
+    public WorkoutPlan(String name, String userId, List<Exercise> exercises, long createdAt) {
+        this.name = name;
+        this.userId = userId;
+        this.exercises = exercises != null ? exercises : new ArrayList<>();
+        this.createdAt = createdAt;
+    }
+
+    // Геттеры и сеттеры
+    public int getId() { return id; }
+    public void setId(int id) { this.id = id; }
+    public String getName() { return name != null ? name : ""; }
+    public void setName(String name) { this.name = name; }
+    public String getUserId() { return userId != null ? userId : ""; }
+    public void setUserId(String userId) { this.userId = userId; }
+    public List<Exercise> getExercises() { return exercises != null ? exercises : new ArrayList<>(); }
+    public void setExercises(List<Exercise> exercises) { this.exercises = exercises != null ? exercises : new ArrayList<>(); }
+    public long getCreatedAt() { return createdAt; }
+    public void setCreatedAt(long createdAt) { this.createdAt = createdAt; }
+}
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/data/repository/WorkoutRepository.java
+================================================================================
+package com.example.fitnessapp.data.repository;
+
+import android.content.Context;
+import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MutableLiveData;
+import com.example.fitnessapp.data.AppDatabase;
+import com.example.fitnessapp.data.WorkoutDao;
+import com.example.fitnessapp.data.model.BodyMetrics;
+import com.example.fitnessapp.data.model.WorkoutLog;
+import com.example.fitnessapp.data.model.WorkoutPlan;
+import java.util.ArrayList;
+import java.util.List;
+
+public class WorkoutRepository {
+    private final WorkoutDao workoutDao;
+
+    public WorkoutRepository(Context context) {
+        AppDatabase db = AppDatabase.getInstance(context);
+        workoutDao = db.workoutDao();
+    }
+
+    public void populateSamplePlansIfEmpty(String userId) {
+        if (userId == null || userId.isEmpty()) return;
+        AppDatabase.databaseWriteExecutor.execute(() -> {
+            if (workoutDao.countPlansByUser(userId) == 0) {
+                WorkoutPlan plan1 = new WorkoutPlan("Full Body Basic", userId, List.of(
+                        new com.example.fitnessapp.data.model.Exercise("Приседания", "Классические приседания", 3, 12),
+                        new com.example.fitnessapp.data.model.Exercise("Отжимания", "От пола, ровная спина", 3, 10),
+                        new com.example.fitnessapp.data.model.Exercise("Планка", "Удерживайте корпус ровным", 3, 30)
+                ), System.currentTimeMillis());
+                WorkoutPlan plan2 = new WorkoutPlan("Кардиотренировка", userId, List.of(
+                        new com.example.fitnessapp.data.model.Exercise("Бег на месте", "Умеренный темп", 1, 15),
+                        new com.example.fitnessapp.data.model.Exercise("Прыжки со скакалкой", "Если есть скакалка", 3, 50)
+                ), System.currentTimeMillis());
+                workoutDao.insertPlan(plan1);
+                workoutDao.insertPlan(plan2);
+            }
+        });
+    }
+
+    public LiveData<List<WorkoutPlan>> getPlans(String userId) {
+        if (userId == null || userId.isEmpty()) {
+            MutableLiveData<List<WorkoutPlan>> empty = new MutableLiveData<>();
+            empty.setValue(new ArrayList<>());
+            return empty;
+        }
+        populateSamplePlansIfEmpty(userId);
+        return workoutDao.getPlansByUser(userId);
+    }
+
+    public LiveData<List<WorkoutLog>> getLogs(String userId) {
+        if (userId == null || userId.isEmpty()) {
+            MutableLiveData<List<WorkoutLog>> empty = new MutableLiveData<>();
+            empty.setValue(new ArrayList<>());
+            return empty;
+        }
+        return workoutDao.getLogsByUser(userId);
+    }
+
+    public LiveData<BodyMetrics> getLatestMetrics(String userId) {
+        if (userId == null || userId.isEmpty()) {
+            MutableLiveData<BodyMetrics> empty = new MutableLiveData<>();
+            empty.setValue(null);
+            return empty;
+        }
+        return workoutDao.getLatestMetrics(userId);
+    }
+
+    public void insertPlan(WorkoutPlan plan) {
+        AppDatabase.databaseWriteExecutor.execute(() -> workoutDao.insertPlan(plan));
+    }
+
+    public void deletePlan(WorkoutPlan plan) {
+        AppDatabase.databaseWriteExecutor.execute(() -> workoutDao.deletePlan(plan));
+    }
+
+    public void insertLog(WorkoutLog log) {
+        AppDatabase.databaseWriteExecutor.execute(() -> workoutDao.insertLog(log));
+    }
+
+    public void insertBodyMetrics(BodyMetrics metrics) {
+        AppDatabase.databaseWriteExecutor.execute(() -> workoutDao.insertBodyMetrics(metrics));
+    }
+}
+
+
+================================================================================
+ФАЙЛ: app/src/main/java/com/example/fitnessapp/ui/dialog/AddExerciseDialog.java
+================================================================================
+package com.example.fitnessapp.ui.dialog;
+
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.os.Bundle;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.widget.EditText;
+
+import androidx.annotation.NonNull;
+import androidx.fragment.app.DialogFragment;
+
+import com.example.fitnessapp.R;
+import com.example.fitnessapp.data.model.Exercise;
+
+public class AddExerciseDialog extends DialogFragment {
+
+    public interface OnExerciseAddedListener {
+        void onExerciseAdded(Exercise exercise);
+    }
+
+    private OnExerciseAddedListener listener;
+
+    @NonNull
+    @Override
+    public Dialog onCreateDialog(Bundle savedInstanceState) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(requireActivity());
+
+        View view = LayoutInflater.from(requireContext())
+                .inflate(R.layout.dialog_add_exercise, null);
+
+        EditText etExerciseName = view.findViewById(R.id.etExerciseName);
+        EditText etExerciseDescription = view.findViewById(R.id.etExerciseDescription);
+        EditText etSets = view.findViewById(R.id.etSets);
+        EditText etReps = view.findViewById(R.id.etReps);
+
+        builder.setTitle("Добавить упражнение")
+                .setView(view)
+                .setPositiveButton("Добавить", (dialog, which) -> {
+                    String name = etExerciseName.getText().toString().trim();
+                    String description = etExerciseDescription.getText().toString().trim();
+                    int sets = parseInt(etSets.getText().toString());
+                    int reps = parseInt(etReps.getText().toString());
+
+                    if (!name.isEmpty() && sets > 0 && reps > 0) {
+                        Exercise exercise = new Exercise(name, description, sets, reps);
+                        if (listener != null) {
+                            listener.onExerciseAdded(exercise);
+                        }
+                    }
+                })
+                .setNegativeButton("Отмена", (dialog, which) -> dialog.cancel());
+
+        return builder.create();
+    }
+
+    private int parseInt(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    public void setOnExerciseAddedListener(OnExerciseAddedListener listener) {
+        this.listener = listener;
+    }
+}
+
+
+
+================================================================================
+                              XML ФАЙЛЫ
+================================================================================
+
+
+================================================================================
+ФАЙЛ: app/src/main/res/layout/activity_main.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.coordinatorlayout.widget.CoordinatorLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/container"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- AppBar с Toolbar -->
+    <com.google.android.material.appbar.AppBarLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <androidx.appcompat.widget.Toolbar
+            android:id="@+id/toolbar"
+            android:layout_width="match_parent"
+            android:layout_height="?attr/actionBarSize"
+            android:background="?attr/colorPrimary"
+            app:popupTheme="@style/ThemeOverlay.AppCompat.Light" />
+
+    </com.google.android.material.appbar.AppBarLayout>
+
+    <!-- ✅ КРИТИЧНО: Правильный NavHostFragment -->
+    <fragment
+        android:id="@+id/nav_host_fragment"
+        android:name="androidx.navigation.fragment.NavHostFragment"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginTop="?attr/actionBarSize"
+        app:defaultNavHost="true"
+        app:navGraph="@navigation/nav_graph" />
+
+    <!-- Bottom Navigation -->
+    <com.google.android.material.bottomnavigation.BottomNavigationView
+        android:id="@+id/nav_view"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        app:menu="@menu/bottom_nav_menu" />
+
+</androidx.coordinatorlayout.widget.CoordinatorLayout>
+
+================================================================================
+ФАЙЛ: app/src/main/res/layout/activity_video_player.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/tvVideoTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Просмотр видео"
+        android:textAppearance="@style/TextAppearance.MaterialComponents.Headline6"
+        android:paddingBottom="12dp" />
+
+    <VideoView
+        android:id="@+id/videoView"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#000" />
+
+</LinearLayout>
+
+
+================================================================================
+ФАЙЛ: app/src/main/res/layout/dialog_add_exercise.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <com.google.android.material.textfield.TextInputLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="Название упражнения">
+
+        <EditText
+            android:id="@+id/etExerciseName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="text" />
+
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <com.google.android.material.textfield.TextInputLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:hint="Описание (необязательно)">
+
+        <EditText
+            android:id="@+id/etExerciseDescription"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="textMultiLine" />
+
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginEnd="8dp"
+            android:hint="Подходы">
+
+            <EditText
+                android:id="@+id/etSets"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="number"
+                android:text="3" />
+
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:hint="Повторения">
+
+            <EditText
+                android:id="@+id/etReps"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="number"
+                android:text="10" />
+
+        </com.google.android.material.textfield.TextInputLayout>
+
+    </LinearLayout>
+
+</LinearLayout>
+
+================================================================================
+ФАЙЛ: app/src/main/res/layout/fragment_auth.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp"
+    android:gravity="center">
+
+    <EditText android:id="@+id/etEmail" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Email" android:inputType="textEmailAddress"/>
+    <EditText android:id="@+id/etPassword" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Пароль" android:inputType="textPassword" android:layout_marginTop="8dp"/>
+    <Button android:id="@+id/btnLogin" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Войти" android:layout_marginTop="16dp"/>
+    <Button android:id="@+id/btnRegister" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Регистрация" android:layout_marginTop="8dp" style="?android:attr/buttonBarButtonStyle"/>
+</LinearLayout>
+
+================================================================================
+ФАЙЛ: app/src/main/res/layout/fragment_create_plan.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="16dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingBottom="24dp">
+
+        <!-- Название плана -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Название плана"
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etPlanName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="text"
+                android:maxLines="1" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <!-- Поля для упражнения -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Добавить упражнение"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:layout_marginTop="24dp"
+            android:layout_marginBottom="8dp" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Название упражнения"
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etExerciseName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="text" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Описание"
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+            android:layout_marginTop="8dp">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etExerciseDescription"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textMultiLine"
+                android:minLines="2" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="8dp">
+
+            <com.google.android.material.textfield.TextInputLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:hint="Подходы"
+                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
+
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@+id/etSets"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="number" />
+            </com.google.android.material.textfield.TextInputLayout>
+
+            <Space
+                android:layout_width="8dp"
+                android:layout_height="wrap_content" />
+
+            <com.google.android.material.textfield.TextInputLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:hint="Повторы"
+                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
+
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@+id/etReps"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="number" />
+            </com.google.android.material.textfield.TextInputLayout>
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnSelectVideo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Выбрать видео для упражнения"
+            android:layout_marginTop="16dp" />
+
+        <TextView
+            android:id="@+id/tvVideoSelected"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Видео не выбрано"
+            android:textColor="#616161"
+            android:layout_marginTop="8dp" />
+
+        <Button
+            android:id="@+id/btnAddExercise"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Добавить упражнение"
+            android:layout_marginTop="16dp" />
+
+        <TextView
+            android:id="@+id/tvExercisesHeader"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Добавленные упражнения"
+            android:textStyle="bold"
+            android:textSize="16sp"
+            android:layout_marginTop="24dp"
+            android:visibility="gone" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recyclerExercises"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:nestedScrollingEnabled="false"
+            android:visibility="gone"
+            android:layout_marginTop="8dp" />
+
+        <!-- Кнопка сохранения плана -->
+        <Button
+            android:id="@+id/btnSavePlan"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Сохранить план"
+            android:layout_marginTop="24dp"
+            style="@style/Widget.MaterialComponents.Button" />
+
+    </LinearLayout>
+</ScrollView>
+
+================================================================================
+ФАЙЛ: app/src/main/res/layout/fragment_diary.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="16dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/tvSelectedPlan"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="План не выбран"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvPlanInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Выберите план на вкладке Планы"
+            android:textSize="14sp"
+            android:layout_marginTop="4dp"
+            android:textColor="#757575" />
+
+        <Button
+            android:id="@+id/btnSelectDate"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Выбрать дату тренировки"
+            android:layout_marginTop="12dp" />
+
+        <TextView
+            android:id="@+id/tvSelectedDate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Дата: сегодня"
+            android:textSize="14sp"
+            android:layout_marginTop="8dp"
+            android:textColor="#757575" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Запись тренировки"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:layout_marginTop="24dp" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Длительность (мин)"
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+            android:layout_marginTop="8dp">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etDuration"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="number" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Заметки"
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+            android:layout_marginTop="8dp">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etNotes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textMultiLine"
+                android:minLines="3"
+                android:gravity="top" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <Button
+            android:id="@+id/btnLogWorkout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Записать тренировку"
+            android:layout_marginTop="16dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Параметры тела"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:layout_marginTop="24dp" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Вес (кг)"
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+            android:layout_marginTop="8dp">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etWeight"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="numberDecimal" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Рост (см)"
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+            android:layout_marginTop="8dp">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etHeight"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="numberDecimal" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Процент жира (%)"
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+            android:layout_marginTop="8dp">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etFatPercentage"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="numberDecimal" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Окружность талии (см)"
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+            android:layout_marginTop="8dp">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etWaist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="numberDecimal" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <Button
+            android:id="@+id/btnSaveMetrics"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Сохранить параметры тела"
+            android:layout_marginTop="16dp" />
+
+        <TextView
+            android:id="@+id/tvBmiValue"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="ИМТ: не рассчитан"
+            android:textSize="14sp"
+            android:textColor="#424242"
+            android:layout_marginTop="8dp" />
+
+        <Button
+            android:id="@+id/btnScheduleReminder"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Напомнить завтра"
+            android:layout_marginTop="16dp" />
+
+    </LinearLayout>
+</ScrollView>
+
+
+================================================================================
+ФАЙЛ: app/src/main/res/layout/fragment_history.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:text="История тренировок"
+        android:textSize="20sp"
+        android:textStyle="bold"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
+    <TextView
+        android:id="@+id/tvStats"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:text="Загрузка статистики..."
+        android:textColor="#757575"
+        android:layout_marginTop="8dp"
+        app:layout_constraintTop_toBottomOf="@id/tvTitle"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/recyclerHistory"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:layout_marginTop="16dp"
+        app:layout_constraintTop_toBottomOf="@id/tvStats"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <TextView
+        android:id="@+id/tvEmpty"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:text="Пока нет записей"
+        android:textAlignment="center"
+        android:visibility="gone"
+        app:layout_constraintTop_toBottomOf="@id/tvStats"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+</androidx.constraintlayout.widget.ConstraintLayout>
+
+
+================================================================================
+ФАЙЛ: app/src/main/res/layout/fragment_plans.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnAddPlan"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:layout_marginStart="16dp"
+        android:text="Добавить план"
+        app:icon="@android:drawable/ic_input_add"
+        app:iconGravity="textStart"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/recyclerPlans"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:padding="8dp"
+        app:layout_constraintTop_toBottomOf="@id/btnAddPlan"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/fabAddPlan"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_margin="16dp"
+        android:src="@android:drawable/ic_input_add"
+        android:contentDescription="Добавить план"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+</androidx.constraintlayout.widget.ConstraintLayout>
+
+================================================================================
+ФАЙЛ: app/src/main/res/layout/fragment_profile.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="16dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Личный кабинет"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="20dp" />
+
+        <TextView
+            android:id="@+id/tv_user_email"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Email: user@example.com"
+            android:textSize="16sp"
+            android:layout_marginBottom="20dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Последние параметры тела"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="12dp" />
+
+        <TextView
+            android:id="@+id/tv_metrics"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Параметры тела не сохранены"
+            android:textSize="16sp"
+            android:layout_marginBottom="24dp" />
+
+        <Button
+            android:id="@+id/btn_logout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Выход из аккаунта"
+            android:backgroundTint="#E74C3C"
+            android:textColor="@android:color/white" />
+
+    </LinearLayout>
+</ScrollView>
+
+
+================================================================================
+ФАЙЛ: app/src/main/res/layout/item_exercise.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_margin="4dp"
+    app:cardCornerRadius="8dp"
+    app:cardElevation="2dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <TextView
+            android:id="@+id/tvExerciseName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Название упражнения"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvExerciseDetails"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="3 подхода x 10 повторений"
+            android:textColor="#757575" />
+
+        <TextView
+            android:id="@+id/tvExerciseDescription"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Описание"
+            android:textSize="12sp"
+            android:textColor="#9E9E9E" />
+
+        <TextView
+            android:id="@+id/tvExerciseVideo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Видео не добавлено"
+            android:textSize="12sp"
+            android:textColor="#616161" />
+
+        <Button
+            android:id="@+id/btnPlayVideo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Просмотр видео"
+            android:layout_marginTop="8dp"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
+
+    </LinearLayout>
+
+</com.google.android.material.card.MaterialCardView>
+
+================================================================================
+ФАЙЛ: app/src/main/res/layout/item_history.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_margin="4dp"
+    app:cardCornerRadius="8dp"
+    app:cardElevation="2dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <TextView
+            android:id="@+id/tvPlanName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Название плана"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvDate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="29.05.2026 12:00"
+            android:textColor="#757575" />
+
+        <TextView
+            android:id="@+id/tvWeight"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Вес: 70 кг"
+            android:textSize="12sp"
+            android:textColor="#757575" />
+
+        <TextView
+            android:id="@+id/tvExercises"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="3 упражнения"
+            android:textSize="12sp"
+            android:textColor="#9E9E9E" />
+    </LinearLayout>
+</com.google.android.material.card.MaterialCardView>
+
+================================================================================
+ФАЙЛ: app/src/main/res/layout/item_plan.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_margin="4dp"
+    app:cardCornerRadius="8dp"
+    app:cardElevation="2dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:padding="12dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvPlanName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Название плана"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <!-- ИСПРАВЛЕНИЕ: ID совпадает с адаптером -->
+            <TextView
+                android:id="@+id/tvExercisesCount"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="5 упражнений"
+                android:textColor="#757575" />
+
+            <!-- ИСПРАВЛЕНИЕ: ID совпадает с адаптером -->
+            <TextView
+                android:id="@+id/tvDate"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Создан: 29.05.2026"
+                android:textSize="12sp"
+                android:textColor="#9E9E9E" />
+
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnInfo"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_gravity="center_vertical"
+            android:layout_marginStart="8dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@android:drawable/ic_menu_info_details"
+            android:contentDescription="Информация"
+            app:tint="#2196F3" />
+
+        <ImageButton
+            android:id="@+id/btnDelete"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_gravity="center_vertical"
+            android:layout_marginStart="8dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@android:drawable/ic_menu_delete"
+            android:contentDescription="Удалить"
+            app:tint="#F44336" />
+
+    </LinearLayout>
+
+</com.google.android.material.card.MaterialCardView>
+
+================================================================================
+ФАЙЛ: app/src/main/res/values/colors.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>
+
+================================================================================
+ФАЙЛ: app/src/main/res/values/strings.xml
+================================================================================
+<resources>
+    <string name="app_name">FitnessAPP</string>
+    <!-- TODO: Remove or change this placeholder text -->
+    <string name="hello_blank_fragment">Hello blank fragment</string>
+</resources>
+
+================================================================================
+ФАЙЛ: app/src/main/res/values/themes.xml
+================================================================================
+<resources>
+    <!-- Base application theme -->
+    <style name="Theme.FitnessAPP" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <!-- Customize your theme here -->
+    </style>
+</resources>
+
+================================================================================
+ФАЙЛ: app/src/main/res/menu/bottom_nav_menu.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item
+        android:id="@+id/plansFragment"
+        android:icon="@android:drawable/ic_menu_agenda"
+        android:title="Планы" />
+
+    <item
+        android:id="@+id/diaryFragment"
+        android:icon="@android:drawable/ic_menu_day"
+        android:title="Дневник" />
+
+    <item
+        android:id="@+id/historyFragment"
+        android:icon="@android:drawable/ic_menu_recent_history"
+        android:title="История" />
+
+    <item
+        android:id="@+id/profileFragment"
+        android:icon="@android:drawable/ic_menu_manage"
+        android:title="Профиль" />
+
+</menu>
+
+================================================================================
+ФАЙЛ: app/src/main/res/navigation/nav_graph.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<navigation xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/nav_graph"
+    app:startDestination="@id/authFragment">
+
+    <!-- Авторизация -->
+    <fragment
+        android:id="@+id/authFragment"
+        android:name="com.example.fitnessapp.ui.AuthFragment"
+        android:label="Авторизация">
+        <action
+            android:id="@+id/action_auth_to_plans"
+            app:destination="@id/plansFragment"
+            app:popUpTo="@id/authFragment"
+            app:popUpToInclusive="true" />
+    </fragment>
+
+    <!-- Планы (стартовый экран) -->
+    <fragment
+        android:id="@+id/plansFragment"
+        android:name="com.example.fitnessapp.ui.PlansFragment"
+        android:label="Планы"
+        tools:layout="@layout/fragment_plans">
+        <action
+            android:id="@+id/action_plansFragment_to_createPlanFragment"
+            app:destination="@id/createPlanFragment" />
+    </fragment>
+
+    <!-- Дневник -->
+    <fragment
+        android:id="@+id/diaryFragment"
+        android:name="com.example.fitnessapp.ui.DiaryFragment"
+        android:label="Дневник"
+        tools:layout="@layout/fragment_diary" />
+
+    <!-- История -->
+    <fragment
+        android:id="@+id/historyFragment"
+        android:name="com.example.fitnessapp.ui.HistoryFragment"
+        android:label="История"
+        tools:layout="@layout/fragment_history" />
+
+    <!-- Профиль пользователя -->
+    <fragment
+        android:id="@+id/profileFragment"
+        android:name="com.example.fitnessapp.ui.ProfileFragment"
+        android:label="Профиль"
+        tools:layout="@layout/fragment_profile">
+        <action
+            android:id="@+id/action_profile_to_auth"
+            app:destination="@id/authFragment"
+            app:popUpTo="@id/profileFragment"
+            app:popUpToInclusive="true" />
+    </fragment>
+
+    <!-- Создание плана -->
+    <fragment
+        android:id="@+id/createPlanFragment"
+        android:name="com.example.fitnessapp.ui.CreatePlanFragment"
+        android:label="Создать план"
+        tools:layout="@layout/fragment_create_plan" />
+
+</navigation>
+
+================================================================================
+ФАЙЛ: app/src/main/AndroidManifest.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Internet permission for Firebase -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.FitnessAPP"
+        tools:targetApi="31">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".ui.VideoPlayerActivity"
+            android:exported="false"
+            android:screenOrientation="sensorPortrait" />
+    </application>
+
+</manifest>
+
+
+
+================================================================================
+                       КОНФИГУРАЦИОННЫЕ ФАЙЛЫ
+================================================================================
+
+
+================================================================================
+ФАЙЛ: build.gradle.kts (app level)
+================================================================================
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("com.google.gms.google-services")
+}
+
+android {
+    namespace = "com.example.fitnessapp"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.example.fitnessapp"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    buildFeatures {
+        viewBinding = true
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+}
+
+dependencies {
+    implementation(libs.appcompat)
+    implementation(libs.material)
+    implementation(libs.activity)
+    implementation(libs.constraintlayout)
+    testImplementation(libs.junit)
+    androidTestImplementation(libs.ext.junit)
+    androidTestImplementation(libs.espresso.core)
+
+    // Room Database
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    annotationProcessor("androidx.room:room-compiler:2.6.1")
+
+    // Gson для преобразования списков в JSON
+    implementation("com.google.code.gson:gson:2.10.1")
+
+    // Firebase BoM
+    implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
+    implementation("com.google.firebase:firebase-auth")
+
+    // WorkManager dependency for ListenableFuture support
+    implementation("com.google.guava:listenablefuture:1.0")
+
+    // Architecture & UI
+    implementation("androidx.lifecycle:lifecycle-viewmodel:2.5.0")
+    implementation("androidx.lifecycle:lifecycle-livedata:2.5.0")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("androidx.navigation:navigation-fragment:2.5.0")
+    implementation("androidx.navigation:navigation-ui:2.5.0")
+    implementation("com.google.android.material:material:1.12.0")
+    implementation("androidx.work:work-runtime:2.9.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.0")
+}
+
+================================================================================
+ФАЙЛ: settings.gradle.kts
+================================================================================
+pluginManagement {
+    repositories {
+        google {
+            content {
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("com\\.google.*")
+                includeGroupByRegex("androidx.*")
+            }
+        }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "FitnessAPP"
+include(":app")
+
+
+================================================================================
+ФАЙЛ: README.md
+================================================================================
+# FitnessAPP - Мобильное приложение для управления тренировками
+
+## 📋 Описание проекта
+
+**FitnessAPP** — это мобильное приложение для Android, разработанное на Java, которое позволяет пользователям управлять своими тренировочными планами, вести дневник выполненных тренировок, отслеживать параметры тела и получать напоминания о предстоящих тренировках.
+
+Приложение предназначено для людей, ведущих активный образ жизни и желающих систематически отслеживать свой прогресс в фитнесе.
+
+---
+
+## ✨ Основные функции
+
+### 1. **Аутентификация и управление аккаунтом**
+- Регистрация нового пользователя с использованием email и пароля
+- Вход в существующий аккаунт через Firebase Authentication
+- Выход из аккаунта с переходом обратно на экран входа
+- Личный кабинет с отображением информации о текущем пользователе
+
+### 2. **Управление тренировочными планами**
+- Создание новых тренировочных планов с добавлением упражнений
+- Просмотр списка всех созданных планов
+- Удаление планов (с подтверждением)
+- Просмотр деталей плана (упражнения, количество подходов и повторений)
+- Кнопка для быстрого добавления нового плана
+
+### 3. **Дневник тренировок**
+- Запись выполненных тренировок с информацией о:
+  - Выбранном тренировочном плане
+  - Дате тренировки (с датопicker)
+  - Длительности тренировки (в минутах)
+  - Текущем весе тренирующегося
+  - Заметках о тренировке
+- Автоматическое сохранение упражнений из выбранного плана в дневник
+
+### 4. **Отслеживание параметров тела**
+- Сохранение параметров тела:
+  - Вес (кг)
+  - Процент жира (%)
+  - Окружность талии (см)
+- Привязка параметров к датам тренировок
+- Просмотр истории изменения параметров
+
+### 5. **История тренировок**
+- Просмотр всех выполненных тренировок в хронологическом порядке
+- Отображение для каждой тренировки:
+  - Названия плана
+  - Даты и времени
+  - Веса на момент тренировки
+  - Количества выполненных упражнений
+  - Длительности тренировки
+- Статистика: общее количество тренировок и последние параметры тела
+
+### 6. **Система напоминаний**
+- Уведомления о предстоящих тренировках
+- Использование WorkManager для надёжного выполнения фоновых задач
+- Отправка push-уведомлений с информацией о названии плана
+- Возможность установления напоминания на следующий день
+
+### 7. **Личный кабинет (Профиль)**
+- Отображение email текущего пользователя
+- Просмотр последних параметров тела
+- Кнопка выхода из аккаунта
+
+---
+
+## 🏗️ Архитектура приложения
+
+### Многоуровневая архитектура (Layered Architecture)
+
+```
+┌─────────────────────────────────────┐
+│     UI Layer (Presentation)         │
+│  - Fragments (Activities)           │
+│  - Layouts (XML)                    │
+│  - Adapters                         │
+└────────────────┬────────────────────┘
+                 │
+┌────────────────▼────────────────────┐
+│   ViewModel Layer (Business Logic)  │
+│  - PlanViewModel                    │
+│  - LiveData Observers               │
+└────────────────┬────────────────────┘
+                 │
+┌────────────────▼────────────────────┐
+│    Repository Layer (Data Access)   │
+│  - WorkoutRepository                │
+│  - Room Database DAO                │
+└────────────────┬────────────────────┘
+                 │
+┌────────────────▼────────────────────┐
+│   Data Layer (Persistence)          │
+│  - Room Database                    │
+│  - Firebase Authentication          │
+│  - SharedPreferences                │
+└─────────────────────────────────────┘
+```
+
+### Основные компоненты
+
+#### **UI Layer (Fragments)**
+- `AuthFragment` — экран входа и регистрации
+- `PlansFragment` — список тренировочных планов
+- `DiaryFragment` — запись тренировки и параметров тела
+- `HistoryFragment` — история тренировок и статистика
+- `ProfileFragment` — личный кабинет пользователя
+- `CreatePlanFragment` — создание нового плана
+
+#### **ViewModel**
+- `PlanViewModel` — управление состоянием приложения, работа с LiveData
+
+#### **Repository**
+- `WorkoutRepository` — интерфейс доступа к данным
+
+#### **Data Models**
+- `WorkoutPlan` — модель тренировочного плана
+- `Exercise` — модель упражнения
+- `WorkoutLog` — модель записи о выполненной тренировке
+- `ExerciseLog` — модель упражнения в дневнике тренировок
+- `BodyMetrics` — модель параметров тела
+
+#### **Database**
+- `AppDatabase` — Room Database (SQLite)
+- `WorkoutDao` — Data Access Object
+
+#### **Adapters & Utilities**
+- `PlansAdapter` — адаптер для списка планов
+- `HistoryAdapter` — адаптер для истории тренировок
+- `ReminderWorker` — WorkManager worker для напоминаний
+- `ReminderUtils` — утилиты для планирования напоминаний
+
+---
+
+## 🛠️ Используемые технологии
+
+### Платформа и язык
+- **Android SDK** — Target SDK 35, Min SDK 24
+- **Java** — язык программирования (уровень языка Java 11)
+- **Gradle** — система сборки (Kotlin DSL)
+
+### Основные библиотеки и фреймворки
+
+#### UI & Navigation
+- `androidx.appcompat:appcompat:1.6.1` — AppCompat поддержка
+- `androidx.navigation:navigation-fragment:2.5.0` — навигация между фрагментами
+- `com.google.android.material:material:1.12.0` — Material Design компоненты
+- `androidx.constraintlayout:constraintlayout:2.1.4` — ConstraintLayout для разметки
+
+#### Архитектура и жизненный цикл
+- `androidx.lifecycle:lifecycle-viewmodel:2.6.1` — ViewModel для управления состоянием
+- `androidx.lifecycle:lifecycle-livedata:2.6.1` — LiveData для реактивного программирования
+
+#### Локальное хранилище
+- `androidx.room:room-runtime:2.6.1` — Room ORM для SQLite
+- `androidx.room:room-ktx:2.6.1` — KTX расширения для Room
+- `androidx.room:room-compiler:2.6.1` — компилятор Room (annotation processor)
+- `com.google.code.gson:gson:2.10.1` — JSON сериализация/десериализация
+
+#### Фоновые задачи
+- `androidx.work:work-runtime:2.9.0` — WorkManager для надёжного выполнения фоновых задач
+- `androidx.work:work-runtime-ktx:2.9.0` — KTX расширения для WorkManager
+- `com.google.guava:listenablefuture:1.0` — ListenableFuture для асинхронности
+
+#### Аутентификация
+- `com.google.firebase:firebase-auth` — Firebase Authentication для входа и регистрации
+- `com.google.firebase:firebase-bom:33.1.2` — Firebase Bill of Materials (управление версиями)
+
+#### Утилиты
+- `androidx.core:core:1.10.1` — Android Core утилиты
+
+---
+
+## 📊 Структура проекта
+
+```
+FitnessAPP/
+├── app/
+│   ├── src/
+│   │   └── main/
+│   │       ├── java/com/example/fitnessapp/
+│   │       │   ├── MainActivity.java
+│   │       │   ├── ui/
+│   │       │   │   ├── AuthFragment.java
+│   │       │   │   ├── PlansFragment.java
+│   │       │   │   ├── DiaryFragment.java
+│   │       │   │   ├── HistoryFragment.java
+│   │       │   │   ├── ProfileFragment.java
+│   │       │   │   └── CreatePlanFragment.java
+│   │       │   ├── model/
+│   │       │   │   └── PlanViewModel.java
+│   │       │   ├── data/
+│   │       │   │   ├── AppDatabase.java
+│   │       │   │   ├── WorkoutDao.java
+│   │       │   │   ├── Converters.java
+│   │       │   │   ├── model/
+│   │       │   │   │   ├── WorkoutPlan.java
+│   │       │   │   │   ├── Exercise.java
+│   │       │   │   │   ├── WorkoutLog.java
+│   │       │   │   │   ├── ExerciseLog.java
+│   │       │   │   │   └── BodyMetrics.java
+│   │       │   │   ├── adapter/
+│   │       │   │   │   ├── PlansAdapter.java
+│   │       │   │   │   └── HistoryAdapter.java
+│   │       │   │   └── repository/
+│   │       │   │       └── WorkoutRepository.java
+│   │       │   └── notification/
+│   │       │       ├── ReminderWorker.java
+│   │       │       └── ReminderUtils.java
+│   │       ├── res/
+│   │       │   ├── layout/
+│   │       │   │   ├── activity_main.xml
+│   │       │   │   ├── fragment_auth.xml
+│   │       │   │   ├── fragment_plans.xml
+│   │       │   │   ├── fragment_diary.xml
+│   │       │   │   ├── fragment_history.xml
+│   │       │   │   ├── fragment_profile.xml
+│   │       │   │   ├── item_plan.xml
+│   │       │   │   └── item_history.xml
+│   │       │   ├── menu/
+│   │       │   │   └── bottom_nav_menu.xml
+│   │       │   ├── navigation/
+│   │       │   │   └── nav_graph.xml
+│   │       │   └── values/
+│   │       │       ├── strings.xml
+│   │       │       ├── colors.xml
+│   │       │       └── styles.xml
+│   │       └── AndroidManifest.xml
+│   ├── build.gradle.kts
+│   ├── google-services.json
+│   └── proguard-rules.pro
+├── build.gradle.kts
+├── settings.gradle.kts
+├── gradle.properties
+├── local.properties
+├── gradlew
+└── README.md
+```
+
+---
+
+## 🔄 Жизненный цикл приложения
+
+### Сценарий использования: Запись тренировки
+
+1. **Вход пользователя**
+   - Пользователь вводит email и пароль
+   - Firebase Auth проверяет учётные данные
+   - После успешной аутентификации загружаются планы из Room DB
+
+2. **Выбор плана**
+   - Пользователь открывает список планов на вкладке "Планы"
+   - Выбирает план для выполнения
+
+3. **Запись тренировки**
+   - Переход на вкладку "Дневник"
+   - Выбор даты тренировки через DatePickerDialog
+   - Введение длительности и веса
+   - Нажатие "Записать тренировку"
+   - ViewModel передаёт данные в Repository
+   - Repository сохраняет в Room Database
+
+4. **Просмотр истории**
+   - Переход на вкладку "История"
+   - HistoryAdapter отображает все тренировки
+   - LiveData обновляет UI при изменении данных в БД
+
+5. **Напоминание**
+   - После записи пользователь может установить напоминание
+   - WorkManager планирует фоновую задачу
+   - ReminderWorker отправляет уведомление в назначенное время
+
+---
+
+## 📱 Навигация в приложении
+
+```
+AuthFragment
+    ↓
+    ├→ PlansFragment (вкладка "Планы")
+    │   ├→ CreatePlanFragment (кнопка "+")
+    │   └→ DiaryFragment (при выборе плана)
+    │
+    ├→ DiaryFragment (вкладка "Дневник")
+    │   └→ HistoryFragment (переход на историю)
+    │
+    ├→ HistoryFragment (вкладка "История")
+    │
+    └→ ProfileFragment (вкладка "Профиль")
+        ├→ AuthFragment (кнопка "Выход")
+```
+
+---
+
+## 🔐 Безопасность и аутентификация
+
+- **Firebase Authentication** обеспечивает безопасное хранение учётных данных
+- Все планы и тренировки привязаны к `userId` текущего пользователя
+- Данные пользователя изолированы в локальной Room Database
+- Используется `falbackToDestructiveMigration()` для миграции БД
+
+---
+
+## 📦 Миграция и версионирование БД
+
+- **Версия 1** — начальная схема (WorkoutPlan, WorkoutLog, BodyMetrics)
+- **Версия 2** — добавлено поле `weight` в WorkoutLog, добавлено поле `completedAt` (дата тренировки)
+
+---
+
+## 🔔 Система напоминаний
+
+- **WorkManager** — гарантирует выполнение задачи даже при перезагрузке устройства
+- **One-time notification** — напоминание устанавливается на определённое время
+- **Push notification** — уведомление отправляется с информацией о названии плана
+
+---
+
+## 👤 Управление пользователями
+
+- Каждый пользователь идентифицируется по `userId` из Firebase Auth
+- Все тренировки и планы автоматически фильтруются по текущему пользователю
+- При выходе из аккаунта пользователь может войти под другим аккаунтом
+
+---
+
+## 🚀 Скорость и оптимизация
+
+- **LiveData** обеспечивает реактивное обновление UI
+- **Room Database** — оптимальное хранилище на устройстве
+- **WorkManager** — эффективное использование ресурсов для фоновых задач
+- **Асинхронное выполнение** всех операций с БД через databaseWriteExecutor
+
+---
+
+## 📋 Требования и совместимость
+
+- **Минимальный уровень Android**: API 24 (Android 7.0)
+- **Целевой уровень Android**: API 35 (Android 15)
+- **Java**: версия 11 или выше
+- **Gradle**: версия 8.5.0 или выше
+
+---
+
+## 📝 Уведомления об ошибках
+
+Приложение обрабатывает ошибки на нескольких уровнях:
+- **Валидация пользовательского ввода** — проверка пустых полей
+- **Обработка исключений** — try-catch для операций с БД и сетью
+- **Toast-уведомления** — информирование пользователя об ошибках
+
+---
+
+## 🔧 Конфигурация Firebase
+
+- **Проект**: `dbfitnessapp`
+- **Authentication провайдер**: Email/Password
+- **google-services.json**: подключены API ключи (Android и Web)
+- **SHA-1 сертификат**: зарегистрирован для debug-версии
+
+---
+
+## 📊 Модель данных
+
+### WorkoutPlan
+- `id` — первичный ключ
+- `userId` — идентификатор пользователя
+- `name` — название плана
+- `exercises` — список упражнений (JSON)
+- `createdAt` — дата создания
+
+### WorkoutLog
+- `id` — первичный ключ
+- `userId` — идентификатор пользователя
+- `planName` — название выполненного плана
+- `completedAt` — дата и время выполнения
+- `duration` — длительность в минутах
+- `notes` — заметки
+- `weight` — вес во время тренировки
+- `exercisesLog` — список выполненных упражнений (JSON)
+
+### BodyMetrics
+- `id` — первичный ключ
+- `userId` — идентификатор пользователя
+- `weight` — вес (кг)
+- `fatPercentage` — процент жира
+- `waistCircumference` — окружность талии (см)
+- `timestamp` — дата сохранения
+
+---
+
+## 🎓 Цель курсовой работы
+
+Приложение разработано как курсовой проект для демонстрации знаний в области:
+- Разработки мобильных приложений на Android
+- Применения паттернов архитектуры (MVVM, Repository)
+- Работы с локальными БД (Room)
+- Интеграции облачных сервисов (Firebase Auth)
+- Реализации фоновых задач (WorkManager)
+- Создания пользовательского интерфейса (Material Design)
+
+---
+
+## 📄 Лицензия
+
+Этот проект создан в образовательных целях.
+
+---
+
+## 👨‍💻 Автор
+
+Разработан как курсовая работа на изучение Android Development.
+
+---
+
+## 📞 Техническая поддержка
+
+Для вопросов по функциональности приложения обратитесь к документации Android и Firebase:
+- [Android Developer Documentation](https://developer.android.com)
+- [Firebase Documentation](https://firebase.google.com/docs)
+- [Room Database Guide](https://developer.android.com/training/data-storage/room)
+- [WorkManager Guide](https://developer.android.com/topic/libraries/architecture/workmanager)
