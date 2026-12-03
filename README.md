@@ -1,5 +1,20 @@
 # FitnessAPP - Мобильное приложение для управления тренировками
 
+[![Android CI](https://github.com/Valek46/FitnessApp/actions/workflows/android.yml/badge.svg?branch=main)](https://github.com/Valek46/FitnessApp/actions/workflows/android.yml)
+
+## Сборка и тесты
+
+Для сборки нужны JDK 17 и Android SDK Platform 35. Откройте проект в Android Studio или укажите путь к SDK через `ANDROID_HOME`.
+
+```bash
+./gradlew :app:assembleDebug
+./gradlew :app:connectedDebugAndroidTest
+```
+
+На Windows используйте `.\gradlew.bat`. Для второй команды запустите Android-эмулятор или подключите устройство. APK находится в `app/build/outputs/apk/debug/`.
+
+Три теста JUnit создают отдельную базу Room в памяти. Они проверяют сохранение тренировки вместе с упражнениями, порядок записей по дате и фильтрацию истории по `userId`. Тесты работают на Android и не требуют входа в Firebase. [GitHub Actions](https://github.com/Valek46/FitnessApp/actions/workflows/android.yml) собирает debug APK и запускает эти тесты на эмуляторе API 35. Отчёт сохраняется в артефактах запуска.
+
 ## 📋 Описание проекта
 
 **FitnessAPP** — это мобильное приложение для Android, разработанное на Java, которое позволяет пользователям управлять своими тренировочными планами, вести дневник выполненных тренировок, отслеживать параметры тела и получать напоминания о предстоящих тренировках.
@@ -335,8 +350,8 @@ AuthFragment
 
 - **Минимальный уровень Android**: API 24 (Android 7.0)
 - **Целевой уровень Android**: API 35 (Android 15)
-- **Java**: версия 11 или выше
-- **Gradle**: версия 8.5.0 или выше
+- **JDK для сборки**: 17, исходный код использует Java 11
+- **Gradle Wrapper**: 8.10.2
 
 ---
 
